@@ -1,5 +1,7 @@
 # InkShelf · Manga conversion and delivery to Kindle
 
+![InkShelf for Mac showing four built-in sample works](docs/images/InkShelf.png)
+
 [简体中文](README.md) · [Usage](docs/guide.md) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md)
 
 **Community edition 2.1.12**
@@ -9,6 +11,19 @@ A local manga library and EPUB maker for Apple silicon Macs. Open a CBZ, ZIP, PD
 **[Download for Apple silicon · macOS 15+](../../releases/download/v2.1.12-mac.1/InkShelf-Kindle-2.1.12-arm64.dmg)** · [Release notes](../../releases/tag/v2.1.12-mac.1) · [Windows preview](../../releases/tag/v2.1.12-windows.1)
 
 Open the DMG, drag the app to Applications, eject the image and launch the app. Python, Node and Java are included. This build has an ad hoc signature only. It has no Apple Developer ID signature or notarization. macOS may block the first launch. You can build from source below if needed.
+
+<details>
+<summary>Mac installation diagram</summary>
+
+![Drag InkShelf into Applications](docs/images/InkShelf-install.png)
+
+</details>
+
+## Choosing chapters
+
+Open a title and check the chapters you want to include in one EPUB. Select the chapter name to start reading.
+
+![A sample work with two chapters selected](docs/images/InkShelf-chapters.png)
 
 ## Build and run
 

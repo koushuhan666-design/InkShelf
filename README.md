@@ -1,5 +1,7 @@
 # 墨架 · Kindle 漫画转换与发送
 
+![墨架 · Kindle 漫画转换与发送，普通书架中的四部内置样书](docs/images/InkShelf.png)
+
 [English](README.en.md) · [使用手册](docs/guide.md) · [隐私与备份](PRIVACY.md) · [反馈问题](CONTRIBUTING.md)
 
 墨架（InkShelf）能把 PDF、ZIP 和 CBZ 漫画转换成带目录的 EPUB，按选中的章节发送到 Kindle。已有 EPUB 可以直接发送。只想在本地阅读，也可以导入书库、按卷整理、选择翻页方向或提前超分。
@@ -14,7 +16,18 @@
 
 > Mac 包仅使用本机临时签名，未经 Apple Developer ID 签名或公证。macOS 可能阻止首次打开。遇到拦截可以按照下方说明从源码构建。请保留系统安全设置。
 
+<details>
+<summary>查看 Mac 拖拽安装示意图</summary>
+
+![打开 DMG 后，将墨架图标向右拖到应用程序文件夹](docs/images/InkShelf-install.png)
+
+</details>
+
 ## 使用墨架
+
+点书架上的「山野之间」打开目录。勾选两话后，点「制作 EPUB」即可合成一本。想先试读，直接点章节名即可。
+
+![样书《山野之间》的详情页，已选中两话，可以提前超分或制作 EPUB](docs/images/InkShelf-chapters.png)
 
 | 想做什么 | 从这里开始 |
 | --- | --- |

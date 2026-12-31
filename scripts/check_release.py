@@ -1,5 +1,6 @@
 """Check the Git index before publishing. No network or working-tree data is read."""
 from pathlib import PurePosixPath
+from hashlib import sha256
 import re
 import subprocess
 
@@ -7,7 +8,15 @@ def git(*args):
     return subprocess.check_output(['git', *args])
 
 allowed={'.gitignore','Info.plist','LICENSE','build.sh','requirements.txt','requirements.lock'}
+# Only the reviewed, fictional demo images may bypass the text-only check.
+reviewed_images = {
+    'docs/images/InkShelf-chapters.png': 'b6e8939a3729aec8b067b865655e1d699eb51d178e85461c3f0932c9cbb02f16',
+    'docs/images/InkShelf-install.png': 'db6c24f317ef91bc6f7e11bf495c406007dfa076d1c284b4f1c53134848d314a',
+    'docs/images/InkShelf.png': 'fedd570aaae576aba40484d9a189ad6b1ec12a82fe7020e4477f10966806ebbf',
+}
 def permitted(name):
+    if name in reviewed_images:
+        return True
     path=PurePosixPath(name)
     if any(part in {'__pycache__','node_modules','packages','AmazonEdge','reading-sr'} or
            (part.startswith('.') and part not in {'.gitignore','.github'}) for part in path.parts):
@@ -44,6 +53,11 @@ for item in entries:
         blocked+=1
         continue
     body=git('cat-file','blob',oid)
+    if name in reviewed_images:
+        if sha256(body).hexdigest() != reviewed_images[name]:
+            print('Image changed. Review privacy before updating the digest:', name)
+            blocked += 1
+        continue
     # Ignore one NumPy matrix product, which resembles an address.
     if name=='src/periodic.py':
         body=body.replace(b'X' + b'@d.ravel()',b'X @ d.ravel()')
