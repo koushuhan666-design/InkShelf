@@ -1,0 +1,14 @@
+"""Normalize names to simplified Chinese; preserves original evidence separately."""
+import re,subprocess
+from pathlib import Path
+BIN=Path(__file__).parent/'mac-app'/'HanSimplify'
+def simplify(s):
+    if not s:return ''
+    try:
+        r=subprocess.run([str(BIN),s],capture_output=True,text=True,check=True,timeout=4)
+        return r.stdout.strip() or s
+    except Exception:return s
+def needs_translation(s):
+    return bool(re.search(r'[\u3040-\u30ff\u31f0-\u31ff\uac00-\ud7afA-Za-z]',s))
+def chinese_title(s):
+    return bool(re.search(r'[\u3400-\u9fff]',s)) and not bool(re.search(r'[\u3040-\u30ff\u31f0-\u31ff\uac00-\ud7af]',s))

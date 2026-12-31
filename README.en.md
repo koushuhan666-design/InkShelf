@@ -1,0 +1,29 @@
+# InkShelf · 墨架
+
+[简体中文](README.md) · [Usage](docs/guide.md) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md)
+
+A local manga library and EPUB maker for Apple silicon Macs. Open a CBZ, ZIP, PDF or EPUB directly, or group volumes under one cover. Pick individual chapters for an illustrated EPUB with a table of contents. The app interface is in Simplified Chinese.
+
+## Build and run
+
+Use macOS 15 or later, an arm64 terminal, Xcode Command Line Tools and [Homebrew](https://brew.sh/) in its default Apple silicon location. Install the tools with `xcode-select --install` if needed. Run these commands from the source directory.
+
+```bash
+brew install python@3.12 node
+bash build.sh
+open "build/墨架.app"
+```
+
+Node 22 or later is required. Allow several GB of free space. The build installs locked Python and Node dependencies, verifies OpenComic assets, draws fictional samples and signs the app locally. Keep Homebrew Python installed. Run `bash scripts/test.sh` after building to exercise the app against a temporary library. Delivery and collection tests use mocks.
+
+## First session
+
+1. Press **⌘O** to read in place. Choose **显示样书** for the generated samples or **导入漫画** to copy your own files into the library. **存储位置** selects a local folder, a mounted NAS or a synced folder for new imports.
+2. Open a cover and select a chapter. Click the middle of the page for controls. **阅读设置** offers left-to-right, right-to-left, vertical paging, scrolling and optional local 2× upscaling. Press **F** for full screen.
+3. Check individual chapters or **全选**, select **制作 EPUB**, inspect spreads in **拼页校对**, then build. The default target is 1264 × 1680. Stretching a spread to fill a landscape screen may change its proportions.
+4. **秘密暑假** is the encrypted shelf. Hover to reveal a cover. Press **⌘R** to return to the ordinary shelf. The app uses the current Mac login keychain. Anyone with access to an unlocked session can open it. Keep your original keychain, encrypted index and library folders together when planning backups. Original imports remain unchanged.
+5. Network integrations are optional. Bangumi receives search terms on request. First-page recognition requires a trusted vision server on this Mac. For delivery, open **存储位置 → 发送设置** and configure a QQ SMTP authorization code and a Kindle address. **制作并发送** sends a readable EPUB after confirmation. Amazon.com collection automation is experimental, requires Microsoft Edge and may request manual sign-in. A mail receipt does not confirm Kindle delivery.
+
+Use only content you have permission to process. No comics are supplied for download. InkShelf is independent of the services it supports.
+
+[Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Third-party notices](THIRD_PARTY.md) · [AGPL-3.0-only](LICENSE)

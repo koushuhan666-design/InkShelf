@@ -1,0 +1,163 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>墨架 · InkShelf</title><link rel="stylesheet" href="shelf.css">
+<body>
+<header><div class="row shell">
+<svg class="logo" viewBox="0 0 36 36"><rect width="36" height="36" rx="9" fill="#184f43"/><path d="M9 9v18m5-18v18m5-18v18m4-17 4 16" stroke="#fffced" stroke-width="2"/></svg>
+<strong>InkShelf</strong><span class="name">墨架</span>
+<button id="disk" class="spacer plain"><i data-icon="drive"></i>存储位置</button>
+<div class="toggle" id="privacy"><button id="sfw" class="active"><i data-icon="shield"></i>普通书架</button><button id="nsfw"><i data-icon="eyeoff"></i>秘密暑假</button></div>
+<div id="historyWrap">
+<button id="recentBtn" aria-label="最近阅读" title="最近阅读" aria-expanded="false" aria-controls="recentPanel"><i data-icon="history"></i></button>
+<section id="recentPanel" aria-label="最近阅读" hidden><h3>最近阅读</h3><div id="recentList"></div></section>
+</div></div></header>
+<main id="home" class="shell">
+<div class="heading row"><h1 id="title">我的书架</h1><span id="number"></span><button class="plain" id="order" title="切换排序"><i data-icon="sort"></i><span>最近导入</span></button>
+<div class="search spacer"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索作品、作者或章节" aria-label="搜索作品、作者或章节"></div>
+<button id="direct" title="打开本地文件，不复制到书库 · ⌘O"><i data-icon="folder"></i>打开阅读</button>
+<button id="add" class="primary"><i data-icon="plus"></i>导入漫画</button></div>
+<div id="alert" hidden></div>
+<div id="grid"></div>
+<footer class="row"><i data-icon="drive"></i><span id="current"></span><button class="text" id="change">更改</button><button class="text spacer" id="samples">显示样书</button></footer>
+<p id="hint"></p>
+</main>
+<main id="workView" class="shell" hidden>
+<div class="row crumbs"><button id="homeBack" class="text">‹　我的书架</button><span> / </span><span id="crumb"></span></div>
+<article class="hero"><div id="workArt"></div><div class="description">
+<div class="row"><h1 id="workTitle"></h1><button class="plain spacer" id="describe">编辑资料</button></div>
+<div id="author"></div><div class="row" id="facts"></div><p id="summary"></p>
+<div class="row heroActions"><button class="primary" id="resume"></button><button id="append">＋ 添加章节</button></div>
+</div></article>
+<article class="chapterArea">
+<div class="row chapterHeading"><h2>章节列表</h2><span id="countChapters"></span><button class="plain" id="reverse"></button>
+<div class="spacer row pickActions"><label class="row"><input type="checkbox" id="allChapters">全选</label>
+<span id="pickCount" aria-live="polite"></span>
+<button id="makePicked" disabled>制作 EPUB</button><button class="primary" id="sendPicked" disabled>制作并发送</button></div></div>
+<div id="jobMessage" role="status" hidden></div><div id="archiveList" hidden></div>
+<div id="batches" class="row"></div><div id="episodes"></div>
+<details id="workFiles" hidden><summary id="fileCount"></summary><div id="fileLinks"></div></details>
+</article></main>
+<dialog id="collectionBox">
+<div class="row"><h2 id="collectionHeading"></h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<label>书名<input id="collectionTitle" maxlength="80"></label>
+<div id="collectionList"></div>
+<p class="where" id="collectionNote"></p>
+<details id="collectionSettings"><summary>制作设置</summary></details>
+<button id="checkSelection" class="checkPair">拼页校对</button><div id="recipientInfo" hidden></div><button id="setupForSend" class="text" type="button" hidden>发送设置</button>
+<div id="archivePlan" hidden><label class="row"><input id="autoArchive" type="checkbox">入库后自动加入 Kindle 收藏夹</label>
+<div id="archiveSettings"><div class="row"><input id="archiveName" aria-label="Kindle 收藏夹名" maxlength="80" placeholder="收藏夹名"><button id="archiveLogin" type="button">登录亚马逊</button></div>
+<p>美国站 · 同名收藏夹会沿用，没有时新建。首次使用请在独立 Edge 中登录。归档时需保持墨架运行，退出后下次继续。</p></div></div>
+<div class="row bottom"><button class="exit" id="goChoose">返回选章</button><button class="primary spacer" id="submitCollection"></button></div>
+</dialog>
+<dialog id="actionsBox"><div class="row"><h2 id="chapterName"></h2><button class="exit spacer" aria-label="关闭">×</button></div><div id="formats"></div><label id="pairChoice">合并为同一话的不同版本<select id="pairTarget"></select></label><div class="row bottom"><button id="changeChapter">编辑章节</button><button class="primary spacer" id="makeChapter">制作 EPUB</button></div></dialog>
+<dialog id="describeBox"><div class="row"><h2>编辑作品资料</h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<details id="metadataSearch"><summary>查找书名和简介</summary>
+<div class="row"><input type="search" id="metadataQuery" maxlength="80" placeholder="输入书名或编号" aria-label="漫画搜索词"><button id="lookup">搜索</button></div>
+<p id="metadataPrivacy"></p><p id="metadataStatus" role="status"></p><div id="metadataMatches"></div></details>
+<label>作品名<input id="metaName" maxlength="80"></label><label>作者<input id="metaAuthor" maxlength="100" placeholder="选填"></label>
+<label>作品简介<textarea id="metaSummary" rows="4" maxlength="1200" placeholder="填写作品简介"></textarea></label>
+<label>作品封面<select id="metaCover"></select></label><div class="row bottom"><button id="saveMeta" class="primary spacer">保存资料</button></div></dialog>
+<dialog id="mailBox">
+<div class="row"><h2>发送设置</h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<p>仅读书和制作 EPUB 可跳过此项。先在 Kindle 个人文档设置里批准发件地址，再填写邮箱提供的 SMTP 授权码。</p>
+<label>发件邮箱<input id="mailFrom" type="email" autocomplete="off" placeholder="数字账号@qq.com" maxlength="100"></label>
+<label>Kindle 收件地址<input id="mailTo" type="email" autocomplete="off" placeholder="个人文档地址 @kindle.com" maxlength="180"></label>
+<label>QQ 邮箱授权码<input type="password" id="mailKey" autocomplete="off" placeholder="请勿填写登录密码" maxlength="128"></label>
+<p>地址保存在这台 Mac，授权码保存到钥匙串。保存时不会联网验证或发送邮件。更换发件邮箱前请先清除原配置。</p>
+<div class="row bottom"><button id="mailClear" class="text danger">清除配置</button><button class="primary spacer" id="mailSave">保存设置</button></div>
+</dialog>
+<dialog id="locations">
+<div class="row"><h2>存储位置</h2><button id="mailSetup" class="text spacer">发送设置</button><button class="exit" aria-label="关闭">×</button></div>
+<p>新导入的原稿、封面和 EPUB 存到所选目录。旧书保留在原位置，目录离线时暂停读写。</p>
+<div id="roots"></div><p>「秘密暑假」中的原稿、封面和 EPUB 加密存放，密钥保存在这台 Mac 的钥匙串。发送后邮箱及 Kindle 会保留普通副本。</p>
+<button id="choose" class="outline"><i data-icon="folder"></i>用访达选择文件夹…</button>
+<p>支持本机、移动硬盘、已挂载的 NAS 和网盘同步文件夹。请确保目录可写，并将文件设为离线可用。选中后会创建「墨架书库」子目录。</p>
+<div id="pickConfirm" hidden><b id="path"></b><p>普通漫画可被共享盘用户读取。「秘密暑假」中的原稿、封面和成品加密保存，密钥仅保存在这台 Mac。</p>
+<div class="row"><button id="cancelPick">取消</button><button class="primary" id="confirmPick">确认使用此位置</button></div></div>
+<div class="row cache"><div><b id="cacheSize"></b><p>索引和临时缓存保存在本机。清理缓存会保留书籍与成品。</p></div><button id="clean" class="spacer">清理缓存</button></div>
+</dialog>
+<dialog id="importBox">
+<div class="row"><h2>导入漫画</h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<button id="pick" class="drop"><i data-icon="folder"></i><b>选择或拖入漫画</b><span>EPUB、PDF、CBZ、ZIP · 可多选，合计上限 4 GB</span></button>
+<input id="files" type="file" accept=".epub,.zip,.cbz,.pdf" multiple hidden>
+<label id="single">书名<input id="importName" maxlength="100"></label>
+<label>作品名（选填）<input id="importSeries" maxlength="80" list="workNames" placeholder="自动识别，也可指定同一部作品"><datalist id="workNames"></datalist></label>
+<div id="pdfOptions" hidden><label>PDF 归类<select id="pdfMode"><option value="auto">自动识别作品、卷号和分段</option><option value="parts">同一本书的多个分段</option><option value="apart">每份 PDF 单独成书</option></select></label>
+<label id="pdfVolumeLabel" hidden>所属分册（选填）<input id="pdfVolume" placeholder="如 第1卷" maxlength="40"></label>
+<p id="pdfHint"></p><div id="pdfList"></div></div>
+<label>内容分类<select id="importMode"><option value="sfw">普通书架</option><option value="nsfw">秘密暑假 · 加密保存并模糊封面</option></select></label>
+<p>按你的选择分类，不自动识别。批量导入使用同一分类。</p>
+<div class="where" id="importPath"></div>
+<div class="row bottom"><button id="importChange" class="text">更改存储位置</button><button id="submit" class="primary spacer">确认导入</button></div>
+</dialog>
+<dialog id="editBox">
+<div class="row"><h2>编辑书籍</h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<label>书名<input id="editName" maxlength="100"></label>
+<label>所属作品<input id="editSeries" list="workNames" maxlength="80" placeholder="留空时单独展示"></label>
+<div class="row" id="pdfEdit" hidden><label>所属分册<input id="editVolume" maxlength="40" placeholder="如 第1卷"></label><label>分段顺序<input type="number" id="editPart" min="1" max="9999" placeholder="不分段可留空"></label></div>
+<label>内容分类<select id="editMode"><option value="sfw">普通书架</option><option value="nsfw">秘密暑假 · 加密保存并模糊封面</option></select></label>
+<p>转入「秘密暑假」时会加密书库文件。切到「普通书架」后封面将直接显示。已加密的文件继续加密。</p>
+<div class="row bottom"><button class="text danger" id="forget">移出书架</button><button class="primary spacer" id="save">保存</button></div>
+</dialog>
+<dialog id="details">
+<div class="row"><h2 id="detailTitle"></h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<div class="split"><section><div id="stage"><img id="page" alt="书页预览"><div id="stageCover" hidden></div></div>
+<div class="row pager"><button id="prev" aria-label="上一页">←</button><input type="range" min="1" id="range" aria-label="页码"><span id="counter"></span><button id="next" aria-label="下一页">→</button></div>
+<div class="row"><span class="minor" id="pageInfo">原稿预览</span></div>
+</section>
+<aside><h3>制作 Kindle 电子书</h3><p>Paperwhite 6　·　1264 × 1680</p>
+<form id="options">
+<label>制作版本<select name="edition"><option value="A">黑 · 自适应加深</option><option value="B">透亮原版</option><option value="C">原图 · 仅灰度排版</option></select></label>
+<div class="row"><label>阅读方向<select name="mode"><option value="rtl">日漫 · 右到左</option><option value="ltr">普通 · 左到右</option><option value="strip">条漫分页</option></select></label>
+<label>相邻页<select name="pair"><option value="auto">自动拼合</option><option value="off">不拼合</option><option value="cover">跳过封面拼合</option><option value="all">逐对拼合</option></select></label></div>
+<label>页面方向<select name="layout"><option value="auto">单页竖屏 · 跨页横屏</option><option value="land">全部横屏</option><option value="split">跨页拆成两页</option></select></label>
+<div class="row"><label>导出体积<select name="target"><option value="web">网传 190 MB</option><option value="mail">邮件 34 MB</option></select></label><label>画质<select name="quality"><option value="95">优先 Q95</option><option value="85">轻量 Q85</option></select></label></div>
+<div class="row"><label><input type="checkbox" name="trim" checked> 自动裁边</label><label><input type="checkbox" name="fill" checked> 铺满横屏</label></div>
+</form><p id="buildDest" class="where"></p>
+<button class="checkPair" id="checkFile">拼页校对</button><button class="primary" id="build">制作 EPUB</button><p id="progress"></p><div id="outputs"></div>
+</aside></div></dialog>
+<dialog id="proofBox">
+<div class="row"><h2>拼页校对</h2><span id="proofTotal"></span><button class="exit spacer" aria-label="关闭校对">×</button></div>
+<div class="row proofHead"><select id="proofChapter" aria-label="校对章节"></select>
+<select id="proofMode" aria-label="拼页方向"><option value="rtl">日漫 · 右到左</option><option value="ltr">横排 · 左到右</option></select>
+<label><input type="checkbox" id="proofFill"> 铺满横屏</label></div>
+<div id="proofImages"></div>
+<div class="row proofCaption"><b id="proofInfo"></b><span class="spacer" id="proofDims"></span></div>
+<div class="row proofBar">
+<button id="proofPrev" aria-label="上一页原稿">‹</button><input type="number" id="proofPage" min="1" aria-label="本章起始页"><span id="proofCount"></span><button id="proofNext" aria-label="下一页原稿">›</button>
+<div class="row spacer" id="proofTools"><button data-mark="auto">按设置</button><button data-mark="single">本页单独</button><button data-mark="join">拼这两页</button></div></div>
+<p id="proofTip"></p>
+<div class="row"><button class="text" id="resetMarks">清除本章标记</button><button class="primary exit spacer">完成校对</button></div>
+</dialog>
+<dialog id="report"><h2>导入结果</h2><p id="reason"></p><button class="exit primary">知道了</button></dialog>
+<div id="toast" role="status" hidden></div>
+<dialog id="reader" aria-label="漫画阅读器">
+<div id="readBar" class="row"><button id="back">‹　作品详情</button>
+<b id="bookHeading"></b><span id="readKind"></span><span id="chapterLabel"></span>
+<button id="hideBar" class="spacer">收起</button></div>
+<div id="spread" tabindex="-1"><div id="papers"></div></div>
+<div class="row" id="readFoot">
+<div class="row" id="tools">
+<button id="lastChapter">上一话</button><button id="directory">目录</button><button id="choosePage">选页</button><button id="settings">阅读设置</button><button id="fullScreen" title="F">全屏</button><button id="nextChapter">下一话</button>
+</div>
+<div class="row" id="track"><button id="prevLeaf" aria-label="上一页">‹</button>
+<input type="range" min="1" id="slider" aria-label="阅读进度">
+<form id="jump" class="row"><input id="at" type="number" aria-label="跳转页码" min="1" required><span id="total"></span><button hidden>跳转</button></form>
+<button id="nextLeaf" aria-label="下一页">›</button></div></div>
+<button id="meter" aria-label="打开选页"></button>
+<button id="mini" aria-label="显示工具栏" title="显示工具栏"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 6h5m4 0h7M2 14h9m4 0h3"/><circle cx="9" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></svg></button>
+<button id="nextCTA" hidden>下一话 ›</button>
+<aside id="chapters" class="floating" hidden><div class="row"><h3 id="tocTitle">全部章节</h3><button id="doneChapters" class="spacer" aria-label="收起目录">×</button></div><div id="readList"></div></aside>
+<aside id="preferences" class="floating" hidden>
+<div class="row"><h3>阅读设置</h3><button id="donePrefs" class="spacer" aria-label="收起设置">×</button></div>
+<label>阅读方式<select id="direction"><option value="auto">自动识别</option><option value="rtl">日漫 · 从右向左</option><option value="ltr">横排 · 从左向右</option><option value="scroll">条漫 · 上下滚动</option><option value="vertical">上下翻页</option></select></label>
+<label>页面布局<select id="layout"><option value="single">单页</option><option value="double">双页 · 封面单独显示</option></select></label>
+<small id="styleNote">阅读方式和布局按作品保存</small>
+<label>页面适配<select id="fit"><option value="contain">适合窗口</option><option value="width">适合宽度</option><option value="height">适合高度</option></select></label>
+<label>本机超分<select id="enhancement"><option value="off">关闭 · 原图</option><option value="anime">Anime4K 2×</option><option value="fast">OpenComic 2× · 快速</option><option value="balanced">OpenComic 2× · 均衡</option></select></label><small id="srState"></small>
+<label>缩放　<span id="zoomVal"></span><input type="range" id="magnify" min="50" max="250" step="10" value="100"></label>
+<label>阅读背景<select id="paper"><option value="night">夜间黑</option><option value="warm">暖纸色</option><option value="white">亮白</option></select></label>
+<label>亮度　<span id="lightVal"></span><input type="range" id="light" min="35" max="115" step="5" value="100"></label>
+<button id="restore">恢复默认设置</button></aside>
+<aside id="pages" class="floating" hidden><div class="row"><h3>选择页码</h3><button id="donePages" class="spacer" aria-label="收起选页">×</button></div>
+<div id="previews"></div><div class="row"><button id="earlier">上组</button><span id="block"></span><button id="later">下组</button></div></aside>
+</dialog>
+<script src="shelf.js"></script><script src="works.js"></script><script src="reader.js"></script></body></html>

@@ -1,0 +1,14 @@
+{
+  "artifact-removal/models/opencomic-ai-artifact-removal-fast-v4-preview.bin": "cc2a14dddbb25004e732b090961ef275615ed1af32caaee04fc0fe00fbba05c6",
+  "artifact-removal/models/opencomic-ai-artifact-removal-fast-v4-preview.param": "9186775328af6aa6cdd04ab7bb8c2c6a755aef63edebf391051b78eafe4c0e63",
+  "descreen-mask/models/opencomic-ai-descreen-mask-fast-v4.bin": "c83bbee296be7d3c8717029ac8da694a4d414b23b8129d3466235d47d24fd009",
+  "descreen-mask/models/opencomic-ai-descreen-mask-fast-v4.param": "9c8ec65e4950b8a90ebb72f95e5b7df0010d002fab9fc6076719cd05bd2b78b8",
+  "opencomic-ai-descreen-hard-balanced-v4-preview.bin": "f51c76abd49ee56fdc3afab9e390b880f6af2107009dc94717898f8c83ceefbf",
+  "opencomic-ai-descreen-hard-balanced-v4-preview.param": "d30bd606f46cc50892176dc058eadd9dc7009199e37c1c220f6377b40a636254",
+  "opencomic-ai-descreen-hard-fast-v4-preview.bin": "3b019ab7209ff9407a842849b100ef9e0b3a743c458ddd92bb7d92a9cccd7946",
+  "opencomic-ai-descreen-hard-fast-v4-preview.param": "84163b4f2923ca6abb75a6c2ff52aff4eb349f23eee767f253da98c374fdb287",
+  "upscale/models/opencomic-ai-upscale-2x-balanced-v3.bin": "a50275687a5a1b2872a34f4196f678698ffe9e57f3ad00a0888bb8d0176e977b",
+  "upscale/models/opencomic-ai-upscale-2x-balanced-v3.param": "34d6cd0f025bead34740a2d381e4c732446065bfc863938223bbeef07fb0f376",
+  "upscale/models/opencomic-ai-upscale-2x-fast-v3.bin": "5680cf04dcd7080465ca6580a753882d9f2602a44831b861e8b7fa7af15227dc",
+  "upscale/models/opencomic-ai-upscale-2x-fast-v3.param": "a69d7c802247b22a5466f49f1b0cda27a8357fe9ed98023cd22351b8faf370fe"
+}

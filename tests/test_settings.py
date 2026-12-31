@@ -1,0 +1,36 @@
+from fixture import *
+from unittest.mock import patch
+from html.parser import HTMLParser
+
+class Page(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids=set()
+    def handle_starttag(self,tag,attrs):
+        attr=dict(attrs)
+        if 'id' in attr:
+            assert attr['id'] not in self.ids
+            self.ids.add(attr['id'])
+        if attr.get('id')=='autoArchive':
+            assert 'checked' not in attr
+page=Page()
+html=call('').decode()
+page.feed(html)
+assert '秘密暑假' in html and '普通书架' in html
+assert 'NSFW' not in html and 'SFW' not in html
+assert {'mailSetup','mailBox','autoArchive','setupForSend','mailSave'} <= page.ids
+assert t.kindle_mail.config.parent==t.HOME
+with patch.object(t.kindle_mail,'vault') as ring, patch.object(t.kindle_mail,'connect') as smtp:
+    assert not call('mail-settings')['sender']
+    call('mail-settings',dict(sender='bad',recipient='bad',secret='test'),409)
+    ring.set_password.assert_not_called()
+    data=dict(sender='0'+'@qq.com',recipient='fixture'+'@kindle.com',secret='fixtureOnly')
+    call('mail-settings',data)
+    ring.set_password.assert_called_once_with(t.kindle_mail.service,data['sender'],data['secret'])
+    assert call('mail-settings')=={k:v for k,v in data.items() if k!='secret'}
+    assert data['secret'] not in t.kindle_mail.config.read_text()
+    call('mail-settings',{'clear':True})
+    ring.delete_password.assert_called_once()
+    assert not t.kindle_mail.config.exists()
+    smtp.assert_not_called()
+print('Empty first launch, mail preferences and Keychain isolation passed')

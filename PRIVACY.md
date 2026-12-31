@@ -1,0 +1,33 @@
+# 隐私与备份 · Privacy
+
+墨架没有项目方账户、广告或内置遥测。初次打开时使用本机普通书架，更多服务由使用者按需操作。应用启动一个仅监听本机回环地址的服务，使用随机端口和会话路径。请勿分享完整网址、控制台输出或浏览器会话。
+
+## 文件和访问范围
+
+| 位置 | 内容和访问方式 |
+| --- | --- |
+| `~/Library/Application Support/InkShelfCommunity/` | 书目、进度和归档队列保存在加密的 `catalog.ink` 中。还可能包含本机书库、缓存、地址配置及独立 Edge 配置 |
+| 所选目录下的「墨架书库」 | 普通书架的原稿、封面和 EPUB 可能直接可读。秘密暑假导入的文件副本使用 AES-256-GCM 分块加密，使用不含书名的文件名。文件大小、数量、变更时间仍可能可见 |
+| macOS 钥匙串 | 本机生成的书库密钥和可选的 QQ 授权码。墨架不把书库密钥同步到外置书库。使用系统的钥匙串访问控制 |
+| 本机临时目录 | 处理中可能产生可读页面和 EPUB。正常完成会清理制作目录，启动时清理遗留的墨架临时任务目录。普通书架可能保留去纹缓存，可在「存储位置」清理 |
+
+封面模糊仅减少旁观时的可见性。书库加密主要防止拿到磁盘文件的人直接打开。**使用已解锁 Mac 账户的人可以在应用内查看内容。** 原始文件、转换前的同步历史、快照、系统备份和已发送副本不受此保护。从普通书架转入「秘密暑假」无法撤回之前生成或共享的副本，包括在其他章节下保存的历史合订本。
+
+## 哪些操作会传输内容
+
+- 构建时从 PyPI、npm 和 GitHub 的上游项目获取依赖与模型。在应用中选择同步目录时，网盘客户端按自己的规则同步。
+- 「查找书名和简介」会把输入的文字交给 Bangumi。点击本地识别会把选定章节的第一页交给 `127.0.0.1:1234` 上的服务。请确认服务可信、不会转发图像。模型服务的缓存和日志由该服务管理。
+- 保存发送设置会将两端地址写入本机 `kindle-mail.json`，授权码写入钥匙串。「清除配置」会尝试移除当前地址和相应授权码。不会清除邮件、亚马逊记录或浏览器会话。
+- 确认发送时，QQ 邮箱、亚马逊和收件设备会收到可读的文件及相关标题。选择收藏夹归档时，应用使用专用 Edge 配置访问 Amazon.com，核对并修改个人文档的收藏夹归属。已排队的任务会在下次启动继续。请在该浏览器窗口自行完成登录或验证。
+
+## 备份与移除
+
+先退出应用。保留原机钥匙串、本机数据目录和各书库完整副本，保留相对路径、`.inkshelf-id` 和 `.sealed`。备份自身也需要防止他人访问。请勿向公开仓库上传任何数据目录。仅有 `.ink` 文件、源码或安装包不足以恢复书库。程序没有在线找回密钥或跨机一键恢复功能。更换电脑或重置系统前，请先在原环境验证备份计划。
+
+「移出书架」保留磁盘副本，可能同时失去通过界面打开加密副本的入口。卸载应用不会主动删除书库、钥匙串或外部服务中的记录。确认不再需要数据后再处理这些副本。
+
+## English summary
+
+The library starts locally. No project account or analytics are required. The encrypted shelf protects stored copies. It cannot prevent access through an unlocked Mac, erase originals or revoke previous exports. Temporary processing files can be readable. Preserve the original login keychain, application data and all storage folders. Losing the key can permanently prevent recovery.
+
+Bangumi receives submitted text. Optional recognition sends the first page to a local service you control. Sending exposes a standard EPUB to the mail provider and Amazon. Optional collection automation uses its own Edge profile and may resume on restart. Treat profiles, backups, addresses and diagnostic URLs as confidential.
