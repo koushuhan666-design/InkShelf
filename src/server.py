@@ -668,7 +668,7 @@ def output(i,n):
 def mail_info():
     try:
         data=kindle_mail.settings()
-        return dict(sender=data['sender'],recipient=data['recipient'])
+        return {k:data[k] for k in ('sender','recipient','provider','host','port','security')}
     except Exception:return dict(sender='',recipient='')
 
 @route('mail-settings','POST')
@@ -682,14 +682,17 @@ def mail_update():
             if data.get('clear') is True:kindle_mail.clear()
             else:
                 if not all(isinstance(data.get(k),str) for k in ('sender','recipient','secret')):abort(400)
-                kindle_mail.save(data['sender'].strip(),data['recipient'].strip(),data['secret'].strip())
-        except ValueError:raise Problem('请检查 QQ 邮箱、Kindle 地址和 SMTP 授权码。')
+                kindle_mail.save(data['sender'].strip(),data['recipient'].strip(),data['secret'].strip(),
+                    **{k:data[k] for k in ('provider','host','port','security') if k in data})
+        except ValueError as e:raise Problem(str(e) if type(e) is ValueError else '请检查邮箱配置。')
         except Exception:raise Problem('未能更新设置，请检查本机钥匙串和目录权限。')
     return dict(ok=True)
 
 @route('recipient')
 def recipient():
-    try:return dict(address=kindle_mail.settings()['recipient'])
+    try:
+        conf=kindle_mail.settings()
+        return dict(address=conf['recipient'],sender=conf.get('sender',''),limit=kindle_mail.budget(conf))
     except Exception:return dict(address='')
 
 def job_state(ids,status,msg):
@@ -730,7 +733,8 @@ def make_collection(items,opts,target,title,mail,archive_name=""):
             engine.publish(tmp,pages,k,name,rtl)
             master=tmp/(name+'.epub')
             engine.validate(master)
-            extra,_=epub_limit.prepare(tmp,pages,k,master,rtl,target,opts['quality'],progress)
+            mail_mb=kindle_mail.budget(kindle_mail.settings()) if mail else 34
+            extra,_=epub_limit.prepare(tmp,pages,k,master,rtl,target,opts['quality'],progress,mail_mb=mail_mb)
             parts=[tmp[f[0]] for f in extra.values()]
             records=[]
             for f in [master]+parts:
@@ -747,7 +751,7 @@ def make_collection(items,opts,target,title,mail,archive_name=""):
                     progress(f'发送第 {n}/{len(send)} 册 · 已提交 {n-1} 册')
                     try:receipt=kindle_mail.deliver(f,lambda msg:None,mail)
                     except Exception:receipt='无法确认提交结果，请检查钥匙串与已发送邮件'
-                    if not receipt.startswith('QQ 邮箱已接受邮件'):
+                    if not receipt.startswith('发件服务器已接受邮件'):
                         job_state(ids,'发送未完成',f'成品已保存 · 已提交 {n-1}/{len(send)} 册 · '+receipt)
                         return
                     if archive_name:
@@ -755,7 +759,7 @@ def make_collection(items,opts,target,title,mail,archive_name=""):
                         except Exception:
                             job_state(ids,'发送未完成',f'邮箱已接受 {n}/{len(send)} 册，归档队列写入失败。先核对邮箱，请勿重发。')
                             return
-                result=f'QQ 邮箱已接受 {len(send)} 册' + (' · 已安排自动归档' if archive_name else ' · Kindle 入库待确认')
+                result=f'发件服务器已接受 {len(send)} 册' + (' · 已安排自动归档' if archive_name else ' · Kindle 入库待确认')
             job_state(ids,'已完成',result)
     except Exception as e:
         msg=str(e) if isinstance(e,Problem) else '请检查原稿、磁盘空间及存储连接后重试。'
@@ -779,6 +783,10 @@ def collection():
     entries=d.get('chapters')
     if not isinstance(entries,list) or not entries:raise Problem('请先勾选章节。')
     with changes:
+        if mail:
+            account=recipient()
+            if mail!=account['address'] or account.get('sender','')!=d.get('sender',''):
+                raise Problem('发件邮箱或收件地址已变更，请重新打开发送窗口核对。')
         items=[];seen=set();cache={}
         variants={v['member']:v['groupid'] for v in sql('select * from variants')}
         for entry in entries:

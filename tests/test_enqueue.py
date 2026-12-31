@@ -31,7 +31,7 @@ def wait():
 with patch.object(t.kindle_mail,'settings',return_value={'recipient':args['recipient']}),patch.object(t.kindle_mail,'deliver') as deliver:
  def sent(p,*_):
   assert not p.is_relative_to(mount) and zipfile.is_zipfile(p)
-  return 'QQ 邮箱已接受邮件'
+  return '发件服务器已接受邮件'
  deliver.side_effect=sent
  call('collection',args);f=wait()
  assert deliver.call_count==1

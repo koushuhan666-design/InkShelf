@@ -270,10 +270,22 @@ textarea{display:block;width:100%;resize:vertical;border-radius:8px;padding:10px
 #archiveSettings p{margin:9px 0 0;font-size:12px}
 #archiveList b{color:var(--accent)}#archiveList small{display:block;color:var(--muted);margin-top:4px}
 .archiveItem{font-size:13px;margin-top:9px;padding-top:8px;border-top:1px solid var(--line);overflow-wrap:anywhere}
-#mailBox{width:min(480px,95vw)}
-#mailBox label{display:grid;gap:6px;margin:12px 0;font-weight:600}
-#mailBox input{font-weight:400}
-#mailBox input[readonly]{background:var(--paper)}
+#mailBox,#mailGuide{width:min(496px,94vw);padding:22px 26px;overscroll-behavior:contain}
+#mailBox .mailField{margin:12px 0;flex:1;min-width:0}
+#mailBox .mailField label{font-weight:600;display:block;flex:none;margin:0}
+#mailBox .mailField .row{gap:7px}
+#mailBox .mailField input,#mailBox .mailField select{width:100%;height:38px;padding:7px 10px;margin-top:5px;font-weight:400}
+#mailBox p{font-size:12.5px;margin:8px 0 12px}
+#mailBox .mailHelp{width:19px;height:19px;padding:0;border-radius:50%;border:1px solid #a5bfb4;color:#215d4c;background:#f3f8f5;font:600 12px -apple-system}
+#mailBox .mailHelp:hover,#mailBox .mailHelp:focus-visible{background:var(--accent);color:white}
+#mailBox .bottom{margin-top:12px;padding-top:12px}
+#customSMTP{padding:1px 13px;background:var(--paper);border-radius:10px}
+#customSMTP>.row .mailField{margin-top:0}
+#mailGuide::backdrop{background:#122b234a;backdrop-filter:blur(3px)}
+#guideSteps{list-style:none;counter-reset:step;padding:0;margin:20px 0 14px;user-select:text}
+#guideSteps li{position:relative;counter-increment:step;padding-left:34px;margin:13px 0;line-height:1.65;overflow-wrap:anywhere}
+#guideSteps li::before{content:counter(step);position:absolute;left:0;top:1px;width:22px;height:22px;border-radius:50%;background:#e4efe9;color:var(--accent);font:600 12px/22px -apple-system;text-align:center}
+#guideNote{background:var(--paper);padding:11px 14px;border-radius:10px;margin-bottom:16px;color:#485c53;font-size:13px;line-height:1.65}
 #privacy button{white-space:nowrap}
 
 #appPreferences{width:36px;height:36px;border-radius:50%;padding:0;color:#415951;border-color:#dfe7df}

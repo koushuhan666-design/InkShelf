@@ -44,7 +44,7 @@ with patch.object(t.kindle_mail,'connect') as con,patch.object(t.kindle_mail,'se
  copied=base/'independent.epub';copied.write_bytes(master.read_bytes())
  with zipfile.ZipFile(copied,'a') as z:z.comment=b'external source'
  epub=upload(copied,'合集.epub')
- opts=build([chapter(epub,'山有回音',5,8)],send=True,recipient='test@example.invalid')
+ opts=build([chapter(epub,'山有回音',5,8)],send=True,sender='sender@example.invalid',recipient='test@example.invalid')
  call('collection',dict(opts,recipient='wrong@example.invalid'),409)
  call('collection',opts);selected=wait(epub)
  assert t.reader.info(selected)[0]==4

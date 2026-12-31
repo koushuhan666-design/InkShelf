@@ -73,8 +73,8 @@ def splits(out,pages,key,stem,rtl,cap,mode,log):
         log(f'{LABELS[mode]}分册 {i}/{len(chunks)} · {len(group)} 页 · {path.stat().st_size/1e6:.2f} MB · EPUBCheck通过')
     return output
 
-def prepare(out,pages,key,src,rtl,mode,quality=95,log=lambda m:None):
-    cap=CAPS[mode]
+def prepare(out,pages,key,src,rtl,mode,quality=95,log=lambda m:None,mail_mb=34):
+    cap=min(CAPS[mode],mail_mb*1_000_000) if mode=="mail" else CAPS[mode]
     src=Path(src);out=Path(out)
     if src.stat().st_size<=cap:
         return {},None

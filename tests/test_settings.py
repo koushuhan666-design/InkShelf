@@ -18,7 +18,7 @@ html=call('').decode()
 page.feed(html)
 assert '秘密书架' in html and '普通书架' in html
 assert 'NSFW' not in html and 'SFW' not in html
-assert {'mailSetup','mailBox','autoArchive','setupForSend','mailSave','appPreferences','preferences','preferenceBox','viewLibraryKey','openMail','openStorage'} <= page.ids
+assert {'mailSetup','mailBox','autoArchive','setupForSend','mailSave','appPreferences','preferences','preferenceBox','viewLibraryKey','openMail','openStorage','mailGuide','mailProvider','guideProvider','guideSteps','guideNote','smtpHost','smtpPort','smtpSecurity'} <= page.ids
 assert t.kindle_mail.config.parent==t.HOME
 with patch.object(t.kindle_mail,'vault') as ring, patch.object(t.kindle_mail,'connect') as smtp:
     assert not call('mail-settings')['sender']
@@ -27,7 +27,9 @@ with patch.object(t.kindle_mail,'vault') as ring, patch.object(t.kindle_mail,'co
     data=dict(sender='0'+'@qq.com',recipient='fixture'+'@kindle.com',secret='fixtureOnly')
     call('mail-settings',data)
     ring.set_password.assert_called_once_with(t.kindle_mail.service,data['sender'],data['secret'])
-    assert call('mail-settings')=={k:v for k,v in data.items() if k!='secret'}
+    info=call('mail-settings')
+    assert info['sender']==data['sender'] and info['recipient']==data['recipient'] and 'secret' not in info
+    assert info['provider']=='qq' and info['host']=='smtp.qq.com'
     assert data['secret'] not in t.kindle_mail.config.read_text()
     call('mail-settings',{'clear':True})
     ring.delete_password.assert_called_once()

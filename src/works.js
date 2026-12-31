@@ -303,6 +303,7 @@ async function prepareCollection(list,send){
  }));
  $('collectionNote').textContent='共 '+count+' '+w.unit+' · 原稿 '+pages+' 页 · '+(count>1?'按正序合为一本，保留目录。':'只制作勾选的章节。')+'成品保存至'+(head.b.demo?'本机样书目录':label(loc(head.b)))+'。';
  const target=makeForm.elements.namedItem('target');target.value=send?'mail':'web';target.disabled=send;
+ target.querySelector('option[value="mail"]').textContent=send?'邮件':'邮件 34 MB';
  $('collectionSettings').open=false;
  $('setupForSend').hidden=!send;
  $('recipientInfo').hidden=!send;$('recipientInfo').textContent=send?'正在读取 Kindle 地址…':'';
@@ -316,8 +317,9 @@ async function updateRecipient(plan){
  if(plan?.send&&w){
   const r=await api('recipient');
   if(pendingCollection!==plan||!$('collectionBox').open)return;
-  plan.recipient=r.address;
-  $('recipientInfo').textContent=r.address?(w.private?'秘密书架 · 发送后邮箱和 Kindle 将保留可读副本。\n':'')+'收件地址　'+r.address+'\n通过 QQ 邮箱发送，超过 34 MB 时压缩或分册。':'请先在「发送设置」填写邮箱，或返回选章仅制作 EPUB。';
+  plan.recipient=r.address;plan.sender=r.sender;
+  makeForm.elements.namedItem('target').querySelector('option[value="mail"]').textContent=r.address?'邮件 '+r.limit+' MB':'邮件';
+  $('recipientInfo').textContent=r.address?(w.private?'秘密书架 · 发送后邮箱和 Kindle 将保留可读副本。\n':'')+'发件邮箱　'+r.sender+'\n收件地址　'+r.address+'\n超过 '+r.limit+' MB 时压缩或分册。':'请先在「发送设置」填写邮箱，或返回选章仅制作 EPUB。';
   $('submitCollection').disabled=!r.address
  }
 }
@@ -332,7 +334,7 @@ $('submitCollection').onclick=async()=>{
  try{
   const d=Object.fromEntries(new FormData(makeForm));
   d.quality=+d.quality;d.title=title;d.send=send;d.tokens={};
-  if(send){d.target='mail';d.recipient=recipient;
+  if(send){d.target='mail';d.recipient=recipient;d.sender=plan.sender;
    d.autoArchive=$('autoArchive').checked;
    if(d.autoArchive){d.archiveName=$('archiveName').value.trim();if(!d.archiveName)return notify('请填写收藏夹名称')}
   }
@@ -520,23 +522,112 @@ document.addEventListener('pointerdown',outsideHistory);
 document.addEventListener('focusin',outsideHistory);
 window.addEventListener('blur',closeHistory);
 
+const credentialHelp={
+ qq:['QQ 邮箱授权码',[
+ '在电脑浏览器打开 mail.qq.com，登录准备发信的 QQ 邮箱。',
+ '打开「设置 → 账号与安全 → 安全设置」，找到 POP3 / IMAP / SMTP 服务。旧版页面可在「设置 → 账户」中查找。',
+ '开启包含 SMTP 的服务。已开启时，找「生成授权码」。按页面提示完成扫码、短信或其他安全验证。',
+ '复制生成的授权码，回到墨架，填入「QQ 邮箱授权码」。请用生成授权码的同一个邮箱发件。'
+ ],'页面里找不到旧授权码时，可以为墨架单独生成一个。短信验证码只在 QQ 邮箱的验证流程中使用。'],
+ gmail:['Google 应用专用密码',[
+ '登录准备发信的 Google 账号，打开「安全性」并启用两步验证。',
+ '在浏览器打开 myaccount.google.com/apppasswords，按提示再次验证身份。',
+ '应用名称填写「墨架」，点「创建」。复制生成的 16 位应用专用密码。',
+ '回到墨架，填写对应的 Gmail 地址并粘贴密码。分组空格会自动去除。'
+ ],'看不到入口时，请检查两步验证、组织账号限制或高级保护设置。只允许 OAuth 登录的账号暂时无法使用。'],
+ icloud:['Apple App 专用密码',[
+ '确认已开通 iCloud 邮件，并为 Apple 账户开启双重认证。',
+ '登录 account.apple.com，打开「登录与安全 → App 专用密码」。',
+ '点「生成 App 专用密码」或加号，名称填「墨架」，按要求验证身份。',
+ '将生成的密码连同短横线原样粘贴到墨架。发件邮箱填完整的 iCloud 邮件地址。'
+ ],'请勿填写 Apple 账户的登录密码或设备验证码。修改账户密码后如发送失败，请重新生成 App 专用密码。'],
+ custom:['SMTP 授权码或应用专用密码',[
+ '在自己的邮箱官网查找「第三方客户端」「SMTP」或「应用专用密码」。公司或学校邮箱请先确认管理员允许 SMTP 发信。',
+ '按服务商要求开通 SMTP，用「墨架」作为名称生成单独的客户端凭据。',
+ '从官方文档取得发件服务器、加密方式和端口，核对服务器域名后填写。墨架用完整的发件邮箱地址登录。',
+ '将专用凭据填回墨架。若服务商只支持网页登录、OAuth 或要求独立用户名，此方式不适用。'
+ ],'只填你信任的服务商提供的 SMTP 域名。请勿尝试用网页登录密码代替专用凭据。']
+};
+for(const id of ['163','126'])credentialHelp[id]=['网易 '+id+' 客户端授权密码',[
+ '在电脑浏览器打开 mail.'+id+'.com，登录要使用的发件邮箱。',
+ '点网页上方「设置」，选择「POP3/SMTP/IMAP」或「客户端设置」。',
+ '开启包含 SMTP 的服务，点「新增授权密码」或「新增授权码」。按页面提示完成手机安全验证。',
+ '复制新生成的客户端授权密码，在墨架填写完整的 @'+id+'.com 发件地址，并粘贴该密码。'
+ ],'授权密码和网页登录密码分开使用。忘记授权密码可重新生成，不必停用其他客户端。'];
+const otherHelp={
+ provider:['如何选择发件邮箱',[
+ '选择你准备用来把 EPUB 发给 Kindle 的邮箱服务商。发件邮箱填完整地址，Kindle 地址填在下方的收件栏。',
+ '使用自有域名或列表外的邮箱时，选择「自定义 SMTP」。先确认服务商支持加密 SMTP 和客户端专用密码。',
+ '点授权码旁的问号查看该服务商的具体步骤。仅在本机阅读或制作 EPUB 可以跳过发送设置。'
+ ],'目前一次使用一个发件账号。Outlook.com 等要求 OAuth 登录的邮箱暂不支持。'],
+ smtp:['服务器和端口怎么填',[
+ '在邮箱官网的客户端设置中查找 SMTP 发件服务器。只填写域名，不要加 https://、端口号或路径。',
+ '按服务商文档选择 SSL / TLS（通常为 465）或 STARTTLS（通常为 587），两者不能随意互换。',
+ '核对域名和端口。墨架会用完整的发件邮箱作为登录名，且只在加密连接成功后提交凭据。'
+ ],'不要把收件服务器 IMAP 或 POP3 填在这里。连接失败时请核对服务商设置，不支持明文连接。'],
+ kindle:['Kindle 地址和发件人白名单',[
+ '登录 Kindle 设备使用的亚马逊账号，打开「管理我的内容和设备」或 Manage Your Content and Devices。',
+ '进入「偏好设置 → 个人文档设置」(Preferences → Personal Document Settings)。',
+ '在 Send to Kindle Email Settings 下，复制目标设备对应的 @kindle.com 地址，粘贴到墨架的「Kindle 收件地址」。',
+ '回到同页的 Approved Personal Document Email List，选择添加地址，填写墨架里使用的完整发件邮箱并确认。'
+ ],'更换发件邮箱后要重新检查白名单。保存设置不会发送邮件。发送后如收到亚马逊确认邮件，请先核对文件和发件人。']
+};
+let savedMail=null;
+$('guideProvider').replaceChildren(...Array.from($('mailProvider').options).slice(1).map(o=>o.cloneNode(true)));
+function renderMailHelp(topic){
+ const secret=topic==='secret';
+ $('guideChooser').hidden=!secret;
+ const [title,steps,note]=secret?credentialHelp[$('guideProvider').value]:otherHelp[topic];
+ $('guideTitle').textContent=title;
+ $('guideSteps').replaceChildren(...steps.map(text=>node('li','',text)));
+ $('guideNote').textContent=note;
+ $('mailGuide').scrollTop=0
+}
+document.querySelectorAll('.mailHelp').forEach(b=>b.onclick=()=>{
+ $('guideProvider').value=$('mailProvider').value||'qq';
+ renderMailHelp(b.dataset.topic);modal('mailGuide')
+});
+$('guideProvider').onchange=()=>renderMailHelp('secret');
+function mailFields(){
+ const provider=$('mailProvider').value,custom=provider==='custom';
+ $('customSMTP').hidden=!custom;
+ $('credentialLabel').textContent=credentialHelp[provider]?.[0]||'授权码或应用专用密码';
+ const same=savedMail?.sender&&savedMail.provider===provider&&savedMail.sender===$('mailFrom').value.trim()
+  &&(!custom||(savedMail.host===$('smtpHost').value.trim().toLowerCase()&&savedMail.port===+$('smtpPort').value&&savedMail.security===$('smtpSecurity').value));
+ $('mailKey').placeholder=same?'留空沿用已保存的凭据':'请勿填写邮箱登录密码';
+ $('mailNote').textContent=savedMail?.sender&&!same?'更换账号或服务器需重新填写凭据。保存后旧凭据仍在本机钥匙串中。':'凭据保存在 Mac 钥匙串。保存时不验证登录，也不发邮件。'
+}
+$('mailProvider').onchange=()=>{$('mailKey').value='';mailFields()};
+$('smtpSecurity').onchange=()=>{$('smtpPort').value=$('smtpSecurity').value==='ssl'?465:587;$('mailKey').value='';mailFields()};
+for(const id of ['smtpHost','smtpPort','mailFrom'])$(id).oninput=()=>{$('mailKey').value='';mailFields()};
 $('openMail').onclick=$('mailSetup').onclick=$('setupForSend').onclick=async()=>{
  const owner=$('locations').open?$('locations'):($('preferenceBox').open?$('preferenceBox'):$('collectionBox'));
  const data=await api('mail-settings');
  if(!owner.open)return;
+ savedMail=data;
+ $('mailProvider').value=data.provider||'';
  $('mailFrom').value=data.sender;
- $('mailFrom').readOnly=!!data.sender;
  $('mailTo').value=data.recipient;
  $('mailKey').value='';
+ $('smtpHost').value=data.provider==='custom'?data.host:'';
+ $('smtpSecurity').value=data.provider==='custom'?data.security:'ssl';
+ $('smtpPort').value=data.provider==='custom'?data.port:465;
  $('mailClear').disabled=!data.sender;
- modal('mailBox')
+ mailFields();modal('mailBox');$('mailBox').scrollTop=0
 };
 $('mailBox').onclose=()=>{
- for(const id of ['mailKey','mailFrom','mailTo'])$(id).value=''
+ savedMail=null;
+ for(const id of ['mailKey','mailFrom','mailTo','smtpHost','mailProvider'])$(id).value='';
+ if($('mailGuide').open)$('mailGuide').close()
 };
 async function saveMail(clear){
- if(clear&&!confirm('清除当前收发地址和墨架保存的授权码？'))return;
- const data=clear?{clear:true}:{sender:$('mailFrom').value.trim(),recipient:$('mailTo').value.trim(),secret:$('mailKey').value.trim()};
+ if(clear&&!confirm('清除当前保存的收发地址和该账号在墨架中使用的凭据？'))return;
+ const data=clear?{clear:true}:{provider:$('mailProvider').value,sender:$('mailFrom').value.trim(),recipient:$('mailTo').value.trim(),secret:$('mailKey').value.trim()};
+ if(!clear&&!data.provider)return notify('请选择发件邮箱服务商。');
+ if(data.provider==='custom'){
+  data.host=$('smtpHost').value.trim();data.port=+$('smtpPort').value;data.security=$('smtpSecurity').value;
+  if(!data.host||!Number.isInteger(data.port)||data.port<1||data.port>65535)return notify('请填写 SMTP 域名和有效端口。');
+ }
  $('mailKey').value='';
  const plan=pendingCollection;
  $('mailSave').disabled=$('mailClear').disabled=true;
@@ -547,7 +638,7 @@ async function saveMail(clear){
   notify(clear?'已清除发送设置':'设置已保存，未发送邮件')
  }finally{
   $('mailSave').disabled=false;
-  $('mailClear').disabled=!$('mailFrom').readOnly
+  $('mailClear').disabled=!savedMail?.sender
  }
 }
 $('mailSave').onclick=()=>saveMail(false);

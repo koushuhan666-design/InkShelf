@@ -65,17 +65,34 @@
 <button class="primary spacer" id="viewLibraryKey"><i data-icon="eye"></i>查看密钥</button></div>
 <p>通过 Mac 身份验证后显示 30 秒。请勿分享密钥。换机前请同时保留原钥匙串、加密索引和书库文件。</p>
 </section>
-<button class="prefRow" id="openMail"><i data-icon="mail"></i><span><b>发送设置</b><small>QQ 邮箱、授权码和 Kindle 收件地址</small></span><i class="spacer" aria-hidden="true">›</i></button>
+<button class="prefRow" id="openMail"><i data-icon="mail"></i><span><b>发送设置</b><small>发件邮箱、授权码和 Kindle 收件地址</small></span><i class="spacer" aria-hidden="true">›</i></button>
 <button class="prefRow" id="openStorage"><i data-icon="drive"></i><span><b>存储位置</b><small>管理本机书库、硬盘和网盘</small></span><i class="spacer" aria-hidden="true">›</i></button>
 </dialog>
-<dialog id="mailBox">
-<div class="row"><h2>发送设置</h2><button class="exit spacer" aria-label="关闭">×</button></div>
-<p>仅读书和制作 EPUB 可跳过此项。先在 Kindle 个人文档设置里批准发件地址，再填写邮箱提供的 SMTP 授权码。</p>
-<label>发件邮箱<input id="mailFrom" type="email" autocomplete="off" placeholder="数字账号@qq.com" maxlength="100"></label>
-<label>Kindle 收件地址<input id="mailTo" type="email" autocomplete="off" placeholder="个人文档地址 @kindle.com" maxlength="180"></label>
-<label>QQ 邮箱授权码<input type="password" id="mailKey" autocomplete="off" placeholder="请勿填写登录密码" maxlength="128"></label>
-<p>地址保存在这台 Mac，授权码保存到钥匙串。保存时不会联网验证或发送邮件。更换发件邮箱前请先清除原配置。</p>
+<dialog id="mailBox" aria-labelledby="mailHeading">
+<div class="row"><h2 id="mailHeading">发送设置</h2><button class="exit spacer" aria-label="关闭发送设置">×</button></div>
+<p>仅阅读或制作 EPUB 可跳过。点字段旁的「?」查看步骤。</p>
+<div class="mailField">
+<div class="row"><label for="mailProvider">发件邮箱服务商</label><button type="button" class="mailHelp" data-topic="provider" aria-label="如何选择邮箱服务商" title="如何选择邮箱服务商">?</button></div>
+<select id="mailProvider"><option value="">请选择服务商</option><option value="qq">QQ 邮箱</option><option value="gmail">Gmail</option><option value="163">网易 163</option><option value="126">网易 126</option><option value="icloud">iCloud 邮件</option><option value="custom">自定义 SMTP</option></select>
+</div>
+<div id="customSMTP" hidden>
+<div class="mailField"><div class="row"><label for="smtpHost">SMTP 服务器</label><button type="button" class="mailHelp" data-topic="smtp" aria-label="如何填写 SMTP 服务器" title="查看服务器填写说明">?</button></div>
+<input id="smtpHost" placeholder="服务商提供的发件服务器域名" autocapitalize="none" autocomplete="off" maxlength="253" spellcheck="false"></div>
+<div class="row"><div class="mailField"><label for="smtpSecurity">连接加密</label><select id="smtpSecurity"><option value="ssl">SSL / TLS</option><option value="starttls">STARTTLS</option></select></div><div class="mailField"><label for="smtpPort">端口</label><input type="number" id="smtpPort" min="1" max="65535" value="465"></div></div>
+</div>
+<div class="mailField"><label for="mailFrom">发件邮箱</label><input id="mailFrom" type="email" autocomplete="off" placeholder="完整的邮箱地址" maxlength="254" spellcheck="false"></div>
+<div class="mailField"><div class="row"><label for="mailKey" id="credentialLabel">授权码或应用专用密码</label><button type="button" class="mailHelp" data-topic="secret" aria-label="在哪里获取邮箱授权码或应用专用密码" title="在哪里获取授权码？">?</button></div>
+<input type="password" id="mailKey" autocomplete="off" placeholder="请勿填写邮箱登录密码" maxlength="256" spellcheck="false"></div>
+<div class="mailField"><div class="row"><label for="mailTo">Kindle 收件地址</label><button type="button" class="mailHelp" data-topic="kindle" aria-label="如何找到 Kindle 地址并批准发件人" title="如何找到地址并批准发件人？">?</button></div>
+<input id="mailTo" type="email" autocomplete="off" placeholder="亚马逊个人文档地址 @kindle.com" maxlength="180" spellcheck="false"></div>
+<p id="mailNote">凭据保存在 Mac 钥匙串。保存时不验证登录，也不发邮件。</p>
 <div class="row bottom"><button id="mailClear" class="text danger">清除配置</button><button class="primary spacer" id="mailSave">保存设置</button></div>
+</dialog>
+<dialog id="mailGuide" aria-labelledby="guideTitle">
+<div class="row"><h2 id="guideTitle">发送帮助</h2><button class="exit spacer" aria-label="关闭帮助">×</button></div>
+<label id="guideChooser">查看其他邮箱的说明<select id="guideProvider" aria-label="选择帮助对应的邮箱"></select></label>
+<ol id="guideSteps"></ol><div id="guideNote"></div>
+<div class="row"><button class="primary exit spacer">知道了</button></div>
 </dialog>
 <dialog id="locations">
 <div class="row"><h2>存储位置</h2><button id="mailSetup" class="text spacer">发送设置</button><button class="exit" aria-label="关闭">×</button></div>
