@@ -1,10 +1,14 @@
-# InkShelf · 墨架
+# InkShelf · Manga conversion and delivery to Kindle
 
 [简体中文](README.md) · [Usage](docs/guide.md) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md)
 
 **Community edition 2.1.12**
 
 A local manga library and EPUB maker for Apple silicon Macs. Open a CBZ, ZIP, PDF or EPUB directly, or group volumes under one cover. Pick individual chapters for an illustrated EPUB with a table of contents. The app interface is in Simplified Chinese.
+
+**[Download for Apple silicon · macOS 15+](../../releases/download/v2.1.12-mac.1/InkShelf-Kindle-2.1.12-arm64.dmg)** · [Release notes](../../releases/tag/v2.1.12-mac.1) · [Windows preview](../../releases/tag/v2.1.12-windows.1)
+
+Open the DMG, drag the app to Applications, eject the image and launch the app. Python, Node and Java are included. This build has an ad hoc signature only. It has no Apple Developer ID signature or notarization. macOS may block the first launch. You can build from source below if needed.
 
 ## Build and run
 

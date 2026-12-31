@@ -31,7 +31,7 @@ def run(a,t,log,keep=False):
         src=Path(tmp)/'input.png';dest=Path(tmp)/'out.png'
         if not cv.imwrite(str(src),cv.cvtColor(a,cv.COLOR_GRAY2BGR)):raise IOError('无法写入去纹输入')
         command=[str(tools/'upscayl'),'-m',str(tools/'models'),'-n',name,'-z','1','-s','1','-A','16','-t','1024','-p','-i',str(src),'-o',str(dest)]
-        if keep:command=['/opt/homebrew/bin/node',str(tools/'run.mjs'),str(src),str(dest),t]
+        if keep:command=[str(base/'packages'/'playwright'/'driver'/'node'),str(tools/'run.mjs'),str(src),str(dest),t]
         r=subprocess.run(command,capture_output=True,text=True,timeout=600)
         if r.returncode or not dest.exists():raise RuntimeError('OpenComic V4 失败 '+str(r.returncode)+' '+(r.stdout+r.stderr)[-350:])
         v=cv.imread(str(dest),cv.IMREAD_GRAYSCALE)

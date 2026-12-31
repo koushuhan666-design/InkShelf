@@ -1,10 +1,20 @@
-# 墨架 · InkShelf
+# 墨架 · Kindle 漫画转换与发送
 
 [English](README.en.md) · [使用手册](docs/guide.md) · [隐私与备份](PRIVACY.md) · [反馈问题](CONTRIBUTING.md)
 
-把散落在硬盘里的 PDF、ZIP、CBZ 和 EPUB 整理成作品。点封面进目录，接着上次的位置读，或勾选几话做成一本带目录的 Kindle EPUB。
+墨架（InkShelf）能把 PDF、ZIP 和 CBZ 漫画转换成带目录的 EPUB，按选中的章节发送到 Kindle。已有 EPUB 可以直接发送。只想在本地阅读，也可以导入书库、按卷整理、选择翻页方向或提前超分。
 
 **社区版 2.1.12 · macOS 15+ · Apple 芯片 · 简体中文界面 · AGPL-3.0-only**
+
+**[下载 Mac 安装包（DMG）](../../releases/download/v2.1.12-mac.1/InkShelf-Kindle-2.1.12-arm64.dmg)** · [校验和与版本说明](../../releases/tag/v2.1.12-mac.1) · [Windows 预览版](../../releases/tag/v2.1.12-windows.1)
+
+1. 打开下载的 DMG，把左边的墨架拖进右边的「应用程序」文件夹。
+2. 复制完成后推出磁盘映像，在「应用程序」中打开墨架。无需另装 Python、Node 或 Java。
+3. 点「显示样书」试读，或导入本地漫画。需要发送时，再到「设置」配置发件邮箱和 Kindle 收件地址。
+
+> Mac 包仅使用本机临时签名，未经 Apple Developer ID 签名或公证。macOS 可能阻止首次打开。遇到拦截可以按照下方说明从源码构建。请保留系统安全设置。
+
+## 使用墨架
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
@@ -16,7 +26,9 @@
 | 为电子墨水屏排版 | 勾选章节，选择「制作 EPUB」，检查跨页接缝和左右顺序 |
 | 让共享盘上的文件保持私密 | 在导入窗口选择「秘密书架」，核对存储位置和导入按钮 |
 
-## 构建与试读
+## 从源码构建与试读
+
+以下步骤供自行编译的用户使用。制作独立 DMG 可参阅[打包说明](docs/mac.md)。
 
 需要 Xcode 命令行工具、Apple 芯片原生终端和默认安装在 `/opt/homebrew` 的 [Homebrew](https://brew.sh/)。如果还没有命令行工具，先运行 `xcode-select --install`，等安装结束再继续。
 

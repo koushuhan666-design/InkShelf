@@ -445,3 +445,6 @@ textarea{display:block;width:100%;resize:vertical;border-radius:8px;padding:10px
 #workflowForm select{width:100%}
 #workflowForm p{font-size:13px;color:var(--muted);line-height:1.6}
 #workflowForm .bottom{position:sticky;bottom:0;background:#fff;padding-block:12px}
+
+header .name{white-space:nowrap;font-size:13px;color:var(--accent)}
+@media(max-width:1050px){header .name{display:none}}

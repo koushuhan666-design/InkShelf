@@ -159,7 +159,7 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
         web.uiDelegate=self
         web.navigationDelegate=self
         main = NSWindow(contentRect:NSMakeRect(0,0,1190,772),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
-        main.title="墨架 · InkShelf 社区版"
+        main.title="墨架 · Kindle 漫画转换与发送"
         main.minSize=NSSize(width:820,height:580)
         main.contentView=web
         main.delegate=self
@@ -195,17 +195,23 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
         let input=Pipe()
         let resources=Bundle.main.resourceURL!
         process.currentDirectoryURL=resources
-        process.executableURL=URL(fileURLWithPath:"/opt/homebrew/opt/python@3.12/bin/python3.12")
+        let runtime=resources.appendingPathComponent("runtime")
+        if FileManager.default.fileExists(atPath:runtime.path) {
+            process.executableURL=runtime.appendingPathComponent("bin/python3.12")
+        } else {
+            process.executableURL=URL(fileURLWithPath:"/opt/homebrew/opt/python@3.12/bin/python3.12")
+        }
         process.arguments=["-IBu",resources.appendingPathComponent("server.py").path]
         var env=ProcessInfo.processInfo.environment
         env.removeValue(forKey:"INKSHELF_COMMUNITY_HOME")
+        env["SSL_CERT_FILE"]=resources.appendingPathComponent("packages/certifi/cacert.pem").path
         process.environment=env
         process.standardOutput=pipe
         process.standardInput=input
         process.terminationHandler={ _ in DispatchQueue.main.async {
             if !self.quitting { self.message("书库启动失败，请确认没有重复运行、钥匙串可用且磁盘空间充足。请保留原文件并退出后重试。") }
         }}
-        do {try process.run()} catch {message("无法启动本机 Python 3.12，请检查 Homebrew 安装。");return}
+        do {try process.run()} catch {message("无法启动阅读服务，请重新安装完整应用。自行构建时请检查 Python 3.12。");return}
         input.fileHandleForWriting.write(secret)
         input.fileHandleForWriting.closeFile()
         secret.resetBytes(in:0..<secret.count)

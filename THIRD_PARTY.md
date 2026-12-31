@@ -13,3 +13,5 @@
 [Python 直接依赖](requirements.txt) 和 [完整锁文件](requirements.lock) 覆盖 Flask、Waitress、Pillow、OpenCV、NumPy、MLX、cryptography、keyring、Requests、Playwright、epubcheck、jdk4py 和 PyMuPDF 的运行环境。[Node 锁文件](src/opencomic/package-lock.json) 记录 sharp、oslllo-potrace 及传递依赖。源码仓库不分发这些包、模型或编译后的应用。再次分发二进制前，请单独核对各上游组件的许可、署名、源代码和再分发要求。
 
 样书由本仓库的绘制脚本生成。系统字体、Microsoft Edge 和本地视觉模型均由使用者自行提供。Kindle、Amazon、QQ、Bangumi、Apple 和其他第三方名称归相应权利人所有。项目未获这些服务赞助或背书。
+
+Mac 安装包的运行时和上游源代码链接见 [打包说明](docs/mac.md) 和应用内的 mac.md。
