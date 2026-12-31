@@ -108,18 +108,35 @@ class Locker:
 def sealed(p):return (p/'.sealed').is_file()
 def mark(p):
     if not sealed(p):(p/'.sealed').write_bytes(MAGIC)
-def migrate(p):
-    if p.is_symlink() or not p.is_dir():raise OSError('目录离线')
-    mark(p)
-    for f in list(p.iterdir()):
-        if f.suffix.lower() not in ('.jpg','.zip','.cbz','.epub','.pdf','.png') or not f.is_file() or f.is_symlink():continue
-        item=Asset(p,f.name)
+def protect_file(p,name,expected=None):
+    """Resume a copy interrupted after sealing but before removing the original."""
+    item=Asset(p,name)
+    f=p/name
+    if f.is_symlink() or item.is_symlink():raise OSError('文件链接无效')
+    if f.is_file():
         with f.open('rb') as original:
             if item.is_file():
                 with item.open() as enc:
-                    if hashlib.file_digest(enc,'sha256').digest()!=hashlib.file_digest(original,'sha256').digest():raise OSError('文件冲突')
-            else:item.put(original)
+                    digest=hashlib.file_digest(enc,'sha256').hexdigest()
+                if digest!=hashlib.file_digest(original,'sha256').hexdigest():raise OSError('文件冲突')
+            else:
+                if expected and hashlib.file_digest(original,'sha256').hexdigest()!=expected:
+                    raise OSError('文件内容已改变')
+                original.seek(0)
+                digest=item.put(original)
+            if expected and digest!=expected:raise OSError('文件内容已改变')
         f.unlink()
+    elif expected:
+        with item.open() as enc:
+            if hashlib.file_digest(enc,'sha256').hexdigest()!=expected:raise OSError('文件不完整')
+    elif not item.is_file():raise OSError('缺少文件')
+
+def migrate(p,assets):
+    if p.is_symlink() or not p.is_dir():raise OSError('目录离线')
+    for name,digest in assets.items():
+        protect_file(p,name,digest)
+    mark(p)
+
 def copyin(src,dst):
     if isinstance(dst,Asset):
         with src.open('rb') as f:return dst.put(f)

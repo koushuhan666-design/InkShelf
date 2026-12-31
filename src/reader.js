@@ -90,6 +90,7 @@ function startReading(v,b=null,w=null,start=0){
  const swap=rd.open;
  volume=v;story=w;sourceBook=b;
  if(!swap){
+  liveMethod='off';$('srState').textContent='';
   prefs=defaults();
   for(const k of Object.keys(prefs))if(v.settings[k]!=null)prefs[k]=v.settings[k];
  }

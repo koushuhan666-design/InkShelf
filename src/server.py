@@ -49,12 +49,24 @@ class Problem(Exception):pass
 def base(loc):
     if not ishere(loc):raise Problem('存储位置离线。请重新接入硬盘或挂载网盘，文件不会改存到别处。')
     return Path(loc['path'])
-def folder(b):
-    if b['demo']:return ROOT/'samples'/b['id']
+def book_directory(b):
     p=base(location(b['loc']))/b['id']
     if p.is_symlink() or not p.is_dir():raise Problem('找不到这本书。请确认网盘文件已下载，目录没有被移动。')
+    return p
+
+def managed_assets(b,p):
+    assets={b['source']:b['digest'],'blur.jpg':None}
+    if (p/'cover.jpg').exists():assets['cover.jpg']=None
+    assets.update((record['name'],record['digest']) for record in json.loads(b['exports']))
+    return assets
+
+def folder(b):
+    if b['demo']:return ROOT/'samples'/b['id']
+    p=book_directory(b)
     if b['private'] or vault.sealed(p) or sql('select id from protected_ids where id=?',b['id']):
-        if not vault.sealed(p):vault.migrate(p)
+        if not vault.sealed(p):
+            with changes:
+                if not vault.sealed(p):vault.migrate(p,managed_assets(b,p))
         return vault.Locker(p)
     return p
 def dest(b):
@@ -80,7 +92,30 @@ def visible_exports(b,private_map=None):
     files=json.loads(b['exports'])
     if not any('members' in f for f in files):return files
     if private_map is None:private_map={x['id']:x['private'] for x in sql('select id,private from books')}
-    return [f for f in files if 'members' not in f or (f['privacy']==b['private'] and all(private_map.get(i,b['private'])==b['private'] for i in f['members']))]
+    return [f for f in files if 'members' not in f or all(private_map.get(i)==b['private'] for i in f['members'])]
+
+def output_asset(b,record):
+    directory=dest(b)
+    if record.get('sealed') and not isinstance(directory,vault.Locker):
+        return vault.Asset(directory,record['name'])
+    return directory/record['name']
+
+def protect_collections(member):
+    # A compilation belongs to its first chapter on disk, which may be on another drive.
+    pending=[]
+    for owner in sql('select * from books where demo=0'):
+        if owner['id']==member:continue
+        records=json.loads(owner['exports'])
+        targets=[f for f in records if member in f.get('members',[]) and len(f['members'])>1]
+        if not targets:continue
+        if owner['status'] in ('制作中','排队中'):raise Problem('含此章节的作品仍在制作，请完成后重试。')
+        pending.append((owner,book_directory(owner),records,targets))
+    for owner,directory,records,targets in pending:
+        for record in targets:
+            vault.protect_file(directory,record['name'],record['digest'])
+            record['sealed']=True
+        sql('update books set exports=? where id=?',json.dumps(records),owner['id'])
+
 
 def init(secret=None):
     global index,instance,sessionpath,archives
@@ -308,7 +343,10 @@ def books():
         if r['demo']:
             r['info'].setdefault('summary',enrich.samples.get(r['id'],''))
             r['info'].setdefault('author','墨架试读集')
+        original=json.loads(r['exports'])
         r['exports']=visible_exports(r,private_map)
+        hidden={Path(f['name']).stem for f in original if f not in r['exports']}
+        r['archives']=[job for job in r['archives'] if job['stem'] not in hidden]
         r['format']=Path(r.pop('source')).suffix[1:].upper()
         pos=positions.get(r['id'],{})
         r['read']=pos.get('page',0)
@@ -398,7 +436,7 @@ def open_read(src,title,identity,private=None):
     except Exception:raise Problem('无法打开这本书。请确认文件完整、可离线读取且未加密。')
     code=uid()
     if len(reading)>3:reading.pop(next(iter(reading)),None)
-    reading[code]=(src,identity,private,count)
+    reading[code]=(src,identity,private,count,unlocked.get(private))
     prev=sql('select * from positions where key=?',identity)
     prefs=sql('select opts from view_settings where id=1')
     settings=json.loads(prefs[0]['opts']) if prefs else {}
@@ -425,15 +463,18 @@ def local_file():
 def start_reader(i):
     b=access(i);name=request.json.get('output')
     if name:
-        if name not in [f['name'] for f in visible_exports(b)]:abort(404)
-        src=dest(b)/name
+        record=next((f for f in visible_exports(b) if f['name']==name),None)
+        if not record:abort(404)
+        src=output_asset(b,record)
     else:src=folder(b)/b['source']
     if src.is_symlink():abort(404)
     return open_read(src,b['title'],i+(':'+name if name else ''),i if b['private'] else None)
-def session(code):
-    if code not in reading:abort(404)
-    src,identity,secret,count=reading[code]
-    if secret and not unlocked.get(secret):abort(403)
+def session(code,closing=False):
+    entry=reading.get(code)
+    if not entry:abort(404)
+    src,identity,secret,count,grant=entry
+    # Final progress can arrive just after the shelf locks. Never reopen pages on a new grant.
+    if secret and not closing and (not grant or grant!=unlocked.get(secret)):abort(403)
     return src,identity,count
 @route('leaf/<code>/<int:n>')
 def leaf(code,n):
@@ -455,8 +496,9 @@ def enhance(code,n,method):
         return send_file(io.BytesIO(data),mimetype='image/jpeg')
 @route('position/<code>','POST')
 def position(code):
-    src,identity,count=session(code)
-    d=request.json;page=int(d['page'])
+    d=request.json
+    src,identity,count=session(code,closing=d.get('closed') is True)
+    page=int(d['page'])
     if not 1<=page<=count:abort(400)
     sql('''insert into positions values(?,?,?,?) on conflict(key) do update set
         page=excluded.page,settings=excluded.settings,stamp=excluded.stamp where excluded.stamp>=positions.stamp''',
@@ -478,21 +520,30 @@ def edit(i):
         b=book(i);d=request.json
         if d.get('mode') not in ('sfw','nsfw'):abort(400)
         if b['status'] in ['制作中','排队中']:raise Problem('请等制作完成后修改。')
-        if not b['demo'] and not b['private'] and d['mode']=='nsfw':
-            folder0=folder(b)
-            if not isinstance(folder0,vault.Locker):vault.migrate(folder0)
+        title=check_name(d.get('title'))
+        if not isinstance(d.get('series'),str):abort(400)
+        try:part=max(0,min(9999,int(d.get('part') or 0)))
+        except (ValueError,TypeError):raise Problem('请输入有效的分段序号。')
+        if not b['demo'] and d['mode']=='nsfw' and not b['private']:
+            path=book_directory(b)
+            protect_collections(i)
+            # A marker alone cannot prove a prior migration finished. Retry every managed file.
+            sql('insert or ignore into protected_ids values(?)',i)
+            vault.migrate(path,managed_assets(b,path))
         if b['series']!=d['series'].strip()[:80] or b['private']!=int(d['mode']=='nsfw'):pair_books(i,None)
         if b['source'].endswith('.pdf') and 'volume' in d:
             old=sql('select info from descriptions where id=?',i)
             info=json.loads(old[0]['info']) if old else {}
-            if int(d.get('part') or 0)!=info.get('part'):info.pop('partName',None)
-            info.update(volume=str(d['volume']).strip()[:40],part=max(0,min(9999,int(d.get('part') or 0))))
+            if part!=info.get('part'):info.pop('partName',None)
+            info.update(volume=str(d['volume']).strip()[:40],part=part)
             if info['part'] and not info['volume']:info['volume']='分段'
             sql('insert or replace into descriptions values(?,?)',i,json.dumps(info))
-        if not b['demo'] and (b['private'] or d['mode']=='nsfw'):
+        if not b['demo'] and b['private']:
             sql('insert or ignore into protected_ids values(?)',i)
-        sql('update books set title=?,series=?,private=? where id=?',check_name(d['title']),d['series'].strip()[:80],int(d['mode']=='nsfw'),i)
-        unlocked.pop(i,None);cover_keys.pop(i,None)
+        sql('update books set title=?,series=?,private=? where id=?',title,d['series'].strip()[:80],int(d['mode']=='nsfw'),i)
+        unlocked.pop(i,None);cover_keys.pop(i,None);cover_expiry.pop(i,None)
+        for code,entry in list(reading.items()):
+            if entry[1].split(':',1)[0]==i:reading.pop(code,None)
     return dict(ok=True)
 @route('forget/<i>','POST')
 def forget(i):
@@ -574,7 +625,7 @@ def produce(i,opts,target):
             if msg.startswith(('已处理原稿','已制作','成品','网传','邮件')):sql('update books set progress=? where id=?',msg[:70],i)
         sql("update books set status='制作中',progress='准备页面…' where id=?",i)
         with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-build-') as tmp:
-            tmp=Path(tmp);v4.policy.directory=tmp if isinstance(src,vault.Asset) else None;pages=engine.render(src,tmp,log=log,**opts)
+            tmp=Path(tmp);v4.policy.directory=tmp;pages=engine.render(src,tmp,log=log,**opts)
             k=opts['edition'];rtl=opts['mode']=='rtl'
             title=re.sub(r'[^\w\- ·]','_',b['title'])[:44]+'-'+k+'-'+uid()[:6]
             sql("update books set progress='封装并校验 EPUB…' where id=?",i)
@@ -609,7 +660,7 @@ def build(i):
 def output(i,n):
     b=access(i);records=visible_exports(b)
     if not 0<=n<len(records):abort(404)
-    f=dest(b)/records[n]['name']
+    f=output_asset(b,records[n])
     if isinstance(f,vault.Asset):raise Problem('加密成品仅可在墨架内阅读或发送到 Kindle。')
     if not f.is_file() or f.is_symlink():raise Problem('无法打开成品，请检查磁盘和同步状态。')
     return dict(path=str(f))
@@ -660,7 +711,7 @@ def make_collection(items,opts,target,title,mail,archive_name=""):
         safe=re.sub(r'[^\w\- ·]','_',title)[:54].strip() or '漫画'
         name=safe+'-'+k+'-'+uid()[:12]
         with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-build-') as tmp:
-            tmp=Path(tmp);pages=[];v4.policy.directory=tmp if any(isinstance(folder(x[0]),vault.Locker) for x in items) else None
+            tmp=Path(tmp);pages=[];v4.policy.directory=tmp
             for j,(b,start,end,label,marks) in enumerate(items,1):
                 src=folder(b)/b['source']
                 group=tmp/str(j);group.mkdir()

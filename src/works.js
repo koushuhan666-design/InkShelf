@@ -279,7 +279,7 @@ function workResults(w){
    await auth(b);const x=await api(link('output/'+b.id+'/'+index,b.id));
    if(activeWork()?.books.some(x=>x.id===b.id)&&x.path.endsWith('/'+f.name))native('reveal',x.path)
   };
-  name.title=f.name;row.append(name,node('small','spacer',(b.sealed?'已加密 · ':'')+size(f.size)),read);if(!b.sealed)row.append(reveal);return row
+  name.title=f.name;row.append(name,node('small','spacer',(b.sealed||f.sealed?'已加密 · ':'')+size(f.size)),read);if(!b.sealed&&!f.sealed)row.append(reveal);return row
  }))
 }
 async function prepareCollection(list,send){
@@ -293,6 +293,7 @@ async function prepareCollection(list,send){
  $('checkSelection').textContent='拼页校对';
  const plan={list:list.map(e=>({...e,marks:{}})),send,work:workId,mode};pendingCollection=plan;
  $('archivePlan').hidden=!send;
+ $('autoArchive').checked=false;
  $('archiveName').value=(w.books.flatMap(b=>b.archives||[])[0]?.folder||w.name).slice(0,80);
  $('archiveSettings').hidden=!$('autoArchive').checked;
  $('collectionHeading').textContent=send?'制作并发送到 Kindle':'制作 EPUB';

@@ -28,8 +28,10 @@ function conceal(){
  clearCovers();$('stageCover').replaceChildren();$('page').removeAttribute('src');$('detailTitle').textContent='';$('outputs').replaceChildren();current=null;
 }
 function setMode(m){
- if(uploading)return;
+ if(uploading&&m!=='sfw')return;
  closeHistory();workList=[];clearCovers();chosenEpisodes.clear();workId=null;$('home').hidden=false;$('workView').hidden=true;$('workArt').replaceChildren();$('episodes').replaceChildren();rev++;conceal();document.querySelectorAll('dialog[open]').forEach(b=>b.close());
+ $('workNames').replaceChildren();$('fileLinks').replaceChildren();$('archiveList').replaceChildren();
+ $('workTitle').textContent=$('author').textContent=$('summary').textContent=$('crumb').textContent='';
  $('grid').replaceChildren();$('toast').hidden=true;books=[];mode=m;$('search').value='';files=[];
  $('sfw').classList.toggle('active',m==='sfw');$('nsfw').classList.toggle('active',m==='nsfw');
  for(let i of ['sfw','nsfw'])$(i).setAttribute('aria-pressed',String(i===m));
@@ -38,7 +40,7 @@ function setMode(m){
 }
 for(const m of ['sfw','nsfw'])$(m).onclick=()=>setMode(m);
 function hidePrivate(){
- if(mode==='nsfw'&&!uploading)setMode('sfw');
+ if(mode==='nsfw'||($('importBox').open&&$('importMode').value==='nsfw'))setMode('sfw');
 }
 window.hidePrivate=hidePrivate;
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='nsfw'&&!$('importBox').open&&!$('locations').open)hidePrivate()});
@@ -95,6 +97,7 @@ function showDest(){
  $('submit').disabled=!files.length||!r.online||uploading;
 }
 function beginImport(){
+ if(uploading)return notify('正在导入，请稍候。');
  clearCovers();
  $('pdfOptions').hidden=true;$('pdfMode').value='auto';$('pdfVolume').value='';$('importSeries').disabled=false;
  files=[];$('files').value='';$('importName').value='';$('importSeries').value=activeWork()?.name||'';$('single').hidden=true;
@@ -114,7 +117,7 @@ document.ondrop=e=>{e.preventDefault();document.body.classList.remove('drag');if
 $('importBox').oncancel=e=>{if(uploading)e.preventDefault()};
 $('submit').onclick=async()=>{
  if(uploading||!files.length)return;
- const d=new FormData(),target=$('importMode').value;
+ const requestRev=rev,d=new FormData(),target=$('importMode').value;
  for(const f of files)d.append('books',f);
  if(!$('pdfOptions').hidden){d.append('pdfMode',$('pdfMode').value);d.append('volume',$('pdfVolume').value)}
  if(($('pdfOptions').hidden||$('pdfMode').value!=='apart')&&activeWork()&&activeWork().books.length===1&&!activeWork().demo&&!activeWork().cover.series&&$('importSeries').value.trim()===activeWork().name&&target===mode)d.append('attach',activeWork().cover.id);
@@ -123,8 +126,11 @@ $('submit').onclick=async()=>{
  const controls=$('importBox').querySelectorAll('button,input,select');controls.forEach(e=>e.disabled=true);
  try{
   const r=await api('import',d);
+  if(requestRev!==rev){await refresh();return}
   if(r.ids.length){files=[];$('files').value='';$('importBox').close();$('search').value='';await refresh();draw()}
   const report='已导入 '+r.ids.length+' 个文件'+(r.paired?'，其中 '+r.paired+' 个已归入同一话的不同版本':'');
+  if(requestRev!==rev)return;
+  if(target==='nsfw'&&mode!=='nsfw')return notify(report+' · 秘密暑假，未导入 '+r.failed.length+' 个文件');
   if(r.failed.length||r.notices?.length){$('reason').textContent=report+'。\n'+r.failed.concat(r.notices||[]).join('\n');modal('report')}
   else notify(report+' · '+(target==='nsfw'?'秘密暑假':'普通书架'))
  }finally{uploading=false;$('submit').textContent='确认导入';controls.forEach(e=>e.disabled=false);showDest()}
@@ -140,7 +146,7 @@ $('save').onclick=async()=>{
  $('editBox').close();await refresh();notify('已保存至 '+($('editMode').value==='nsfw'?'秘密暑假':'普通书架'))
 };
 $('forget').onclick=async()=>{
- if(!confirm('仅移出书架？原稿副本和成品将留在原目录，不会删除。'))return;
+ if(!confirm('移出书架会保留磁盘文件，但加密文件和相关合订本可能无法再次打开。请先保留原件和书库备份。确认移出？'))return;
  await api('forget/'+editing.id,{});$('editBox').close();await refresh()
 };
 let hoveredCover=null;
@@ -229,7 +235,7 @@ function buildInfo(){
    await new Promise(resolve=>$('details').addEventListener('close',resolve,{once:true}));
    await readBook(selected,f.name)
   };
-  const controls=node('div','row exports');controls.append(rd);if(!b.sealed)controls.append(a);$('outputs').append(controls)
+  const controls=node('div','row exports');controls.append(rd);if(!b.sealed&&!f.sealed)controls.append(a);$('outputs').append(controls)
  }
 }
 $('build').onclick=async()=>{
