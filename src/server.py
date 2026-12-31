@@ -269,16 +269,70 @@ def vision_port(value):
         raise Problem('请选择本机模型服务的端口，范围 1024 到 65535。')
     return value
 
+# Credentials stay in the app-specific macOS Keychain namespace.
+_VISION_BASES={'local':'','openai':'https://api.openai.com/v1','deepseek':'https://api.deepseek.com'}
+_approvals={}
+
+def vision_base(provider,base):
+    from urllib.parse import urlsplit
+    if provider in _VISION_BASES:return _VISION_BASES[provider]
+    if provider!='custom' or not isinstance(base,str):raise Problem('请选择识图服务。')
+    if not base.strip():return ''
+    value=base.strip().rstrip('/')
+    try:
+        url=urlsplit(value)
+        if (len(value)>380 or not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~-]+)*',value)
+                or not re.fullmatch(r'(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}',url.hostname or '')
+                or url.hostname.endswith(('.localhost','.local','.internal')) or url.port==0
+                or any(x in ('.','..') for x in url.path.split('/')) or url.path.endswith('/chat/completions')):
+            raise ValueError()
+        return 'https://'+url.netloc.lower()+url.path
+    except ValueError:raise Problem('请填服务的 HTTPS 基础地址，不含密钥、参数或 /chat/completions。')
+
+def vision_host(value):
+    import ipaddress
+    if not isinstance(value,str):raise Problem('请填写模型服务的 IP 地址。')
+    raw=value.strip().lower()
+    if not raw or raw=='localhost':return '127.0.0.1'
+    try:
+        if '%' in raw:raise ValueError()
+        ip=ipaddress.ip_address(raw)
+        if ip.is_loopback:return str(ip)
+        if ip.version==4:
+            a,b=ip.packed[:2]
+            if a==10 or (a==172 and 16<=b<=31) or (a,b)==(192,168):return str(ip)
+        elif ip in ipaddress.ip_network('fc00::/7'):return str(ip)
+    except ValueError:pass
+    raise Problem('请填本机或局域网 IP，端口单独填写。公网服务请选第三方 HTTPS 接口。')
+
 def vision_config(data):
-    if not isinstance(data,dict) or type(data.get('enabled')) is not bool:raise Problem('请核对本地 AI 设置。')
+    if not isinstance(data,dict) or type(data.get('enabled')) is not bool:raise Problem('请核对 AI 设置。')
     model=data.get('model','')
     if not isinstance(model,str) or len(model)>200 or (model and not model.isprintable()):raise Problem('请检查模型标识。')
-    return dict(enabled=data['enabled'] and bool(model.strip()),port=vision_port(data.get('port',1234)),model=model.strip(),
-                autoSfw=data.get('autoSfw') is True,autoNsfw=data.get('autoNsfw') is True)
+    provider=data.get('provider','local')
+    if not isinstance(provider,str):raise Problem('请核对服务商。')
+    base=vision_base(provider,data.get('base',''))
+    host=vision_host(data.get('host',''))
+    port_number=vision_port(data.get('port',1234))
+    if provider=='local' and host not in ('127.0.0.1','::1'):
+        base='http://'+('['+host+']' if ':' in host else host)+':'+str(port_number)+'/v1'
+    enabled=data['enabled'] and bool(model.strip())
+    if enabled and provider!='local' and not base:raise Problem('请填写 HTTPS 基础地址。')
+    return dict(enabled=enabled,host=host,port=port_number,model=model.strip(),
+                autoSfw=data.get('autoSfw') is True,autoNsfw=data.get('autoNsfw') is True,
+                provider=provider,base=base,keySaved=provider!='local' and data.get('keySaved') is True)
 
 def vision_preferences():
     try:return vision_config(json.loads((HOME/'vision.json').read_text()))
-    except Exception:return dict(enabled=False,autoSfw=False,autoNsfw=False,port=1234,model='')
+    except Exception:return vision_config(dict(enabled=False,model=''))
+
+def credential(conf):
+    service=kindle_mail.service.removesuffix('.QQ.SMTP')+'.Vision.'+conf['provider']
+    return service,conf['base']
+
+def vision_secret(conf):
+    try:return kindle_mail.vault.get_password(*credential(conf))
+    except Exception:raise Problem('无法从钥匙串读取 API 密钥。')
 
 @route('vision-settings')
 def vision_settings():
@@ -286,24 +340,95 @@ def vision_settings():
 
 @route('vision-settings','POST')
 def vision_save():
-    if request.content_length is None or request.content_length>2048:abort(400)
-    data=vision_config(request.json)
+    if request.content_length is None or request.content_length>8192:abort(400)
+    try:data=vision_config(request.json)
+    except Problem:
+        if not isinstance(request.json,dict) or request.json.get('enabled') is not False:raise
+        data=vision_preferences()
+        data.update(enabled=False,autoSfw=request.json.get('autoSfw') is True,autoNsfw=request.json.get('autoNsfw') is True)
+        if request.json.get('apiKey') or request.json.get('forget'):raise
+    secret=request.json.get('apiKey','')
+    if not isinstance(secret,str) or len(secret)>2048 or (secret and not re.fullmatch('[!-~]+',secret)):raise Problem('请检查 API 密钥格式。')
     with changes:
+        old=vision_preferences()
+        data['keySaved']=False
+        if data['provider']!='local' and data['base']:
+            ident=credential(data)
+            forget=request.json.get('forget') is True
+            same=ident==credential(old) and old['keySaved']
+            try:
+                if forget:
+                    if vision_secret(data):kindle_mail.vault.delete_password(*ident)
+                    data['enabled']=False
+                elif secret:
+                    kindle_mail.vault.set_password(*ident,secret)
+                    data['keySaved']=True
+                elif data['enabled']:
+                    data['keySaved']=bool(vision_secret(data))
+                elif same:data['keySaved']=True
+            except Exception:raise Problem('请允许墨架访问 macOS 钥匙串，再次保存。')
+            if data['enabled'] and not data['keySaved']:raise Problem('请填写该服务的 API 密钥。')
         with tempfile.NamedTemporaryFile('w',dir=HOME,delete=False) as f:
             json.dump(data,f)
         try:os.replace(f.name,HOME/'vision.json')
         finally:Path(f.name).unlink(missing_ok=True)
-    return dict(ok=True)
+        _approvals.clear()
+    return data
+
+def vision_target(conf):
+    return {k:conf[k] for k in ('provider','base','model')}
+
+@route('vision-consent/<i>','POST')
+def vision_consent(i):
+    with changes:
+        b=access(i);conf=vision_preferences()
+        if (b['demo'] or not b['private'] or not conf['enabled'] or not conf['base']
+                or request.json.get('target')!=vision_target(conf)):abort(403)
+        now=time.monotonic()
+        for token,entry in list(_approvals.items()):
+            if entry[0]<=now or entry[1]==i:_approvals.pop(token)
+        ticket=secrets.token_urlsafe(24)
+        _approvals[ticket]=(now+120,i,request.args.get('token'),conf)
+        return dict(ticket=ticket)
+
+def remote_title(image,conf,secret,validate):
+    import base64,cover_vlm,requests
+    from title_language import simplify,chinese_title
+    page=image.convert('RGB')
+    page.thumbnail((1600,2300))
+    buf=io.BytesIO()
+    page.save(buf,'JPEG',quality=89)
+    content=[dict(type='text',text=cover_vlm.PROMPT1),
+             dict(type='image_url',image_url=dict(url='data:image/jpeg;base64,'+base64.b64encode(buf.getvalue()).decode('ascii')))]
+    payload=dict(model=conf['model'],messages=[dict(role='user',content=content)])
+    if conf['provider']=='openai':payload.update(store=False,max_completion_tokens=1500)
+    if conf['provider']=='deepseek' and conf['model']=='deepseek-flash':payload['thinking']=dict(type='disabled')
+    with requests.Session() as session:
+        session.trust_env=False
+        validate()
+        response=session.post(conf['base']+'/chat/completions',json=payload,headers={'Authorization':'Bearer '+secret} if secret else {},
+                              timeout=(8,75),allow_redirects=False)
+        if response.status_code!=200:
+            raise Problem({401:'API 密钥无效。',403:'请检查模型访问权限。',429:'调用受限，请检查额度或稍后重试。'}.get(
+                response.status_code,'服务未接受请求，请检查地址、模型和图片输入支持。'))
+        item=cover_vlm.extract_json(response.json()['choices'][0]['message']['content']) or {}
+    title=simplify(item.get('title',''))
+    original=item.get('original_title','')
+    if (item.get('certainty')!='clear' or not 2<=len(title)<=70 or not chinese_title(title)
+            or len(cover_vlm.norm(original))<2 or len(cover_vlm.norm(title))<2 or re.fullmatch(r'(?:r[ -]?18\+?|18\+|adult only|original book|jmcomic|sample|preview|\d+)',title,re.I)):
+        raise Problem('没有得到清晰的简体中文书名。')
+    return dict(name=check_name(title),original=original[:100])
 
 @route('vision-models','POST')
 def vision_models():
     import cover_vlm
     if not isinstance(request.json,dict):abort(400)
     selected=vision_port(request.json.get('port'))
+    host=vision_host(request.json.get('host',''))
     try:
         with cover_vlm.session() as s:
-            models=cover_vlm.models(s,selected)
-    except Exception:raise Problem('无法读取本机模型列表。请检查服务是否启动、端口和 /v1/models 接口。')
+            models=cover_vlm.models(s,selected,host)
+    except Exception:raise Problem('无法读取模型列表。请检查服务是否启动、IP、端口和 /v1/models 接口。')
     return dict(models=models)
 
 @route('catalogue','POST')
@@ -318,14 +443,35 @@ def first_title(i):
     b=access(i)
     if b['demo'] or request.json.get('unmatched') is not True or request.json.get('fallback') is not True:abort(400)
     conf=vision_preferences()
-    if not conf['enabled']:raise Problem('本地 AI 未启用，仍可联网查询或手动编辑。')
+    if not conf['enabled']:raise Problem('AI 未启用，仍可联网查询或手动编辑。')
+    remote=bool(conf['base'])
+    if remote:
+        if request.json.get('target')!=vision_target(conf):abort(403)
+        if b['private']:
+            with changes:
+                ticket=request.json.get('consent')
+                entry=_approvals.pop(ticket,None) if isinstance(ticket,str) else None
+                if not entry or entry[0]<=time.monotonic() or entry[1:]!=(i,request.args.get('token'),conf):abort(403)
+        secret=None
+        if conf['provider']!='local':
+            secret=vision_secret(conf)
+            if not secret:raise Problem('请先在资料检索设置中保存 API 密钥。')
     src=folder(b)/b['source']
     if not src.is_file() or src.is_symlink():raise Problem('无法读取选中章节的第一页。')
+    def validate():
+        current=book(i)
+        if (not allowed(current) or current['private']!=b['private'] or current['source']!=b['source']
+                or conf!=vision_preferences()):raise Problem('书架或服务设置已变化，请重新查询。')
     try:
-        result=cover_vlm.recognize(reader.render(src,1),port=conf['port'],model=conf['model'])
-    except Exception:
-        raise Problem('本地 AI 无法读取第一页，已保留原书名。')
-    if not allowed(book(i)) or conf!=vision_preferences():abort(403)
+        page=reader.render(src,1)
+        if remote:
+            suggestion=remote_title(page,conf,secret,validate)
+            validate()
+            return suggestion
+        result=cover_vlm.recognize(page,port=conf['port'],model=conf['model'],host=conf['host'])
+    except Problem:raise
+    except Exception:raise Problem('无法连接识图服务或读取结果，请检查服务设置。' if remote else '本地 AI 无法读取第一页，已保留原书名。')
+    validate()
     if not result.get('verified'):
         raise Problem(result.get('reason') or '无法确认第一页标题，已保留原书名。')
     return dict(name=check_name(result['title'])[:80],original=result.get('original_title','')[:100])
@@ -399,7 +545,7 @@ def books():
     locs=sql('select * from locations order by rowid')
     for x in locs:x['online']=ishere(x)
     opts=vision_preferences()
-    return dict(books=rows,locations=locs,demos=demos,visionEnabled=opts['enabled'],autoQueries=dict(sfw=opts['autoSfw'],nsfw=opts['autoNsfw']))
+    return dict(books=rows,locations=locs,demos=demos,visionEnabled=opts['enabled'],visionProvider=opts['provider'],visionBase=opts['base'],autoQueries=dict(sfw=opts['autoSfw'],nsfw=opts['autoNsfw']))
 @route('prefs','POST')
 def prefs():
     sql('update prefs set demos=?',int(request.json.get('demos') is True));return dict(ok=True)
@@ -617,7 +763,8 @@ def build_options(d):
     for k,values in dict(mode=['rtl','ltr','strip'],edition=['A','B','C'],pair=['auto','cover','off','all'],layout=['auto','split','land'],target=['mail','web'],quality=[85,95]).items():
         if d.get(k) not in values:abort(400)
     opts={k:d[k] for k in ['mode','edition','pair','layout','quality']}
-    opts.update(clean=d['edition']!='C',style='bright',trim=bool(d['trim']),fill=bool(d['fill']))
+    opts.update(clean=d['edition']!='C',style='bright',trim=bool(d.get('trim')),fill=bool(d.get('fill')))
+    if opts['layout']=='split' or opts['mode']=='strip':opts['pair']='off'
     return opts
 
 def page_marks(raw,count,opts):
@@ -663,15 +810,133 @@ def proof(i):
     if not result and opts['mode']=='rtl':images.reverse()
     return dict(images=images,paired=bool(result),note=result[1] if result else ('单页' if next_page is None else '保持独立'))
 
-def produce(i,opts,target):
+# One live preview per window. Keep page bytes in RAM only, for at most ten idle minutes.
+_preview_guard=threading.Lock()
+_preview_worker=threading.Lock()
+_preview_id=None
+_preview_pages={}
+_preview_timer=None
+
+def take_preview(token):
+    global _preview_id,_preview_pages,_preview_timer
+    with _preview_guard:
+        if not token or token!=_preview_id:return {}
+        if _preview_timer:_preview_timer.cancel()
+        _preview_timer=None
+        pages=_preview_pages
+        _preview_id=None
+        _preview_pages={}
+        return pages
+
+@route('preview/open','POST')
+def preview_open():
+    global _preview_id,_preview_pages,_preview_timer
+    with _preview_guard:
+        if _preview_timer:_preview_timer.cancel()
+        _preview_id=secrets.token_urlsafe(20)
+        _preview_pages={}
+        _preview_timer=threading.Timer(600,take_preview,args=(_preview_id,))
+        _preview_timer.daemon=True
+        _preview_timer.start()
+        return dict(token=_preview_id)
+
+@route('preview/close','POST')
+def preview_close():
+    take_preview(request.json.get('previewToken'))
+    return dict(ok=True)
+
+def preview_cache(token):
+    global _preview_timer
+    with _preview_guard:
+        if not token or token!=_preview_id:raise Problem('预览已关闭或超时，请返回后重新预览。')
+        _preview_timer.cancel()
+        _preview_timer=threading.Timer(600,take_preview,args=(token,))
+        _preview_timer.daemon=True
+        _preview_timer.start()
+        return _preview_pages
+
+def preview_source(i):
+    b=access(i);d=request.json
+    opts=build_options(d)
+    start,end,n=d['start'],d['end'],d['page']
+    if not all(type(v)==int for v in (start,end,n)) or not 1<=start<=end<=b['pages'] or not 1<=n<=end-start+1:abort(400)
+    marks=page_marks(d.get('marks'),end-start+1,opts)
+    if marks.get(n-1)=='join':raise Problem('本页和上一页拼合，请查看上一页。')
+    src=folder(b)/b['source']
+    if not src.is_file() or src.is_symlink():raise Problem('原稿不可用，请检查书库。')
+    if d.get('single') is True:
+        if start!=1 or end!=b['pages'] or src.suffix=='.epub':abort(400)
+        images=engine.sources(src,n-1)
+    else:
+        images=(reader.render(src,j,full=True) for j in range(start+n-1,end+1))
+    return src,opts,marks,images,n,end-start+1
+
+@route('preview/scan/<i>','POST')
+def preview_scan(i):
+    token=request.json.get('previewToken')
+    preview_cache(token)
+    src,opts,marks,images,n,count=preview_source(i)
+    rows=[];cursor=n
+    try:
+        for first,last,_,_,note,details in engine.groups(images,opts['mode'],opts['pair'],marks,opts['edition'],n-1):
+            if first!=last:
+                kind='manual' if marks.get(first)=='join' else 'auto' if opts['pair']=='auto' else 'forced'
+                rows.append(dict(page=first,kind=kind,note=note))
+            elif 'review' in details:
+                rows.append(dict(page=first,kind='review',note=details['review']))
+            cursor=last+1
+            if cursor>=n+12 or cursor>count:break
+    except Exception:raise Problem('无法检测拼页，请检查原稿是否完整。')
+    finally:images.close()
+    preview_cache(token);access(i)
+    return dict(rows=rows,next=cursor)
+
+@route('preview/render/<i>','POST')
+def preview_render(i):
+    import base64
+    d=request.json;token=d.get('previewToken')
+    part=d.get('piece',0)
+    if type(part)!=int or part< -1:abort(400)
+    with _preview_worker:
+        pages=preview_cache(token)
+        src,opts,marks,images,n,_=preview_source(i)
+        trial=dict(piece=part,offset=n-1)
+        try:
+            with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-preview-') as tmp:
+                out=Path(tmp);v4.policy.directory=out
+                page=engine.render(src,out,images=images,marks=marks,trial=trial,reuse=pages,log=lambda _:None,**opts)[0]
+                k=opts['edition']
+                def encode(name):return base64.b64encode((out/name).read_bytes()).decode('ascii')
+                result=dict(before=encode('before.jpg'),after=encode(k+'1.jpg'),note=page['note'],
+                            treatment=page[k],size=page['size'],**trial)
+        except Exception:raise Problem('生成预览失败。请检查原稿与剩余空间，或改选「原图 · 仅灰度排版」重试。')
+        finally:
+            images.close()
+            v4.policy.directory=None
+        preview_cache(token);access(i)
+        return result
+
+def progress_meter(total):
+    started=time.monotonic()
+    def describe(n):
+        prefix=f'已处理原稿 {n}/{total} · {100*n//total}%'
+        if 1<n<total:
+            seconds=max(1,round((time.monotonic()-started)*(total-n)/n))
+            return prefix+(' · 预计还需约 '+(f'{seconds//60} 分 {seconds%60} 秒' if seconds>=60 else f'{seconds} 秒'))
+        return prefix
+    return describe
+
+def produce(i,opts,target,reuse=None):
     try:
         b=book(i);src=folder(b)/b['source'];out=dest(b)
         out.mkdir(exist_ok=True,parents=b['demo']==1)
+        meter=progress_meter(b['pages'])
         def log(msg):
+            if msg.startswith('已处理原稿'):msg=meter(int(msg.split()[1]))
             if msg.startswith(('已处理原稿','已制作','成品','网传','邮件')):sql('update books set progress=? where id=?',msg[:70],i)
         sql("update books set status='制作中',progress='准备页面…' where id=?",i)
         with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-build-') as tmp:
-            tmp=Path(tmp);v4.policy.directory=tmp;pages=engine.render(src,tmp,log=log,**opts)
+            tmp=Path(tmp);v4.policy.directory=tmp;pages=engine.render(src,tmp,log=log,reuse=reuse,**opts)
             k=opts['edition'];rtl=opts['mode']=='rtl'
             title=re.sub(r'[^\w\- ·]','_',b['title'])[:44]+'-'+k+'-'+uid()[:6]
             sql("update books set progress='封装并校验 EPUB…' where id=?",i)
@@ -700,7 +965,7 @@ def build(i):
         opts['marks']=page_marks(d.get('marks'),b['pages'],opts)
         sql("update books set status='排队中',progress='等待制作' where id=?",i)
         sql('insert or replace into last_jobs values(?,?)',i,time.time())
-        run.submit(produce,i,opts,d['target'])
+        run.submit(produce,i,opts,d['target'],take_preview(d.get('previewToken')))
     return dict(ok=True)
 @route('output/<i>/<int:n>')
 def output(i,n):
@@ -748,7 +1013,7 @@ def job_state(ids,status,msg):
             conn.executemany('insert or replace into last_jobs values(?,?)',[(i,stamp) for i in ids])
         conn.executemany('update books set status=?,progress=? where id=?',[(status,msg,i) for i in ids])
 
-def make_collection(items,opts,target,title,mail,archive_name=""):
+def make_collection(items,opts,target,title,mail,archive_name="",reuse=None):
     anchor=items[0][0]
     ids=list(dict.fromkeys(it[0]['id'] for it in items))
     count=len(items)
@@ -761,15 +1026,18 @@ def make_collection(items,opts,target,title,mail,archive_name=""):
         name=safe+'-'+k+'-'+uid()[:12]
         with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-build-') as tmp:
             tmp=Path(tmp);pages=[];v4.policy.directory=tmp
+            completed=0
+            meter=progress_meter(sum(e-s+1 for _,s,e,_,_ in items))
             for j,(b,start,end,label,marks) in enumerate(items,1):
                 src=folder(b)/b['source']
                 group=tmp/str(j);group.mkdir()
                 prefix=f'制作第 {j}/{count} 话 · '
                 progress(prefix+label)
                 def log(msg):
-                    if msg.startswith('已处理原稿'):progress(prefix+msg)
+                    if msg.startswith('已处理原稿'):progress(prefix+meter(completed+int(msg.split()[1])))
                 images=(reader.render(src,n,full=True) for n in range(start,end+1))
-                chunk=engine.render(src,group,images=images,log=log,marks=marks,**opts)
+                chunk=engine.render(src,group,images=images,log=log,marks=marks,reuse=reuse,**opts)
+                completed+=end-start+1
                 chunk[0]['chapter']=label
                 for n,page in enumerate(chunk,1):
                     page['asset']=f'{j}/{k}{n}.jpg'
@@ -860,7 +1128,7 @@ def collection():
             items.append((b,start,end,check_name(entry['label']),page_marks(entry.get('marks'),end-start+1,opts)))
         title=check_name(d['title'])
         job_state(cache.keys(),'排队中',f'已选 {len(items)} 话 · 等待制作')
-        run.submit(make_collection,items,opts,d['target'],title,mail,archive_name)
+        run.submit(make_collection,items,opts,d['target'],title,mail,archive_name,take_preview(d.get('previewToken')))
     return dict(ok=True)
 
 @route('archive-login','POST')

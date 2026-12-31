@@ -42,7 +42,7 @@
 <div id="collectionList"></div>
 <p class="where" id="collectionNote"></p>
 <details id="collectionSettings"><summary>制作设置</summary></details>
-<button id="checkSelection" class="checkPair">拼页校对</button><div id="recipientInfo" hidden></div><button id="setupForSend" class="text" type="button" hidden>发送设置</button>
+<label class="row reviewOpt"><input type="checkbox" id="reviewSelection"><b>人工核对</b><small>先检测拼页并预览，取消勾选则自动制作</small></label><div id="recipientInfo" hidden></div><button id="setupForSend" class="text" type="button" hidden>发送设置</button>
 <div id="archivePlan" hidden><label class="row"><input id="autoArchive" type="checkbox">入库后自动加入 Kindle 收藏夹</label>
 <div id="archiveSettings"><div class="row"><input id="archiveName" aria-label="Kindle 收藏夹名" maxlength="80" placeholder="收藏夹名"><button id="archiveLogin" type="button">登录亚马逊</button></div>
 <p>美国站 · 同名收藏夹会沿用，没有时新建。首次使用请在独立 Edge 中登录。归档时需保持墨架运行，退出后下次继续。</p></div></div>
@@ -65,7 +65,7 @@
 <button class="primary spacer" id="viewLibraryKey"><i data-icon="eye"></i>查看密钥</button></div>
 <p>通过 Mac 身份验证后显示 30 秒。请勿分享密钥。换机前请同时保留原钥匙串、加密索引和书库文件。</p>
 </section>
-<button class="prefRow" id="openLookup"><i data-icon="search"></i><span><b>资料检索</b><small id="lookupSummary">优先联网查询 · 本地 AI 可选</small></span><i aria-hidden="true">›</i></button>
+<button class="prefRow" id="openLookup"><i data-icon="search"></i><span><b>资料检索</b><small id="lookupSummary">优先联网查询 · AI 可选</small></span><i aria-hidden="true">›</i></button>
 <button class="prefRow" id="openMail"><i data-icon="mail"></i><span><b>发送设置</b><small>发件邮箱、授权码和 Kindle 收件地址</small></span><i class="spacer" aria-hidden="true">›</i></button>
 <button class="prefRow" id="openStorage"><i data-icon="drive"></i><span><b>存储位置</b><small>管理本机书库、硬盘和网盘</small></span><i class="spacer" aria-hidden="true">›</i></button>
 </dialog>
@@ -76,13 +76,20 @@
 <label class="row"><input type="checkbox" id="autoSfw">普通书架导入后自动查询</label>
 <label class="row"><input type="checkbox" id="autoNsfw">秘密书架导入后自动查询</label>
 <p>开启后，对应书架的新书名或编号会提交给 Bangumi，包括秘密书架的文字。候选资料需核对后保存。</p>
-<div class="row visionHead"><h3>本地 AI 备选</h3><button class="text" id="aiExplain" aria-label="如何接入本地 AI" aria-expanded="false" aria-controls="aiGuide">?</button><label class="row spacer"><input type="checkbox" id="useVision" role="switch">启用</label></div>
-<p id="aiGuide" hidden>先在本机启动兼容 OpenAI 接口的服务，加载支持看图的模型。LM Studio 常用 1234，Ollama 常用 11434。输入端口后点「读取模型」，选取本地视觉模型。需要 /v1/models 和 /v1/chat/completions，无需填云端密钥。读取列表不发送图片，也无法验证模型是否支持看图。</p>
+<div class="row visionHead"><h3>AI 备选</h3><button class="text" id="aiExplain" aria-label="如何接入识图服务" aria-expanded="false" aria-controls="aiGuide">?</button><label class="row spacer"><input type="checkbox" id="useVision" role="switch">启用</label></div>
+<p id="aiGuide" hidden>本地模式需要另装模型。先在本机、另一台电脑或 NAS 启动兼容 OpenAI 接口的服务，加载支持看图的模型。LM Studio 常用 1234，Ollama 常用 11434。同一台 Mac 保留 127.0.0.1，其他设备填局域网 IP。输入端口后点「读取模型」，选取本地视觉模型。需要 /v1/models 和 /v1/chat/completions，无需填云端密钥。读取列表不发送图片，也无法验证模型是否支持看图。<br><br>云端模式需要自己的 API 密钥。选择 OpenAI 或 DeepSeek 后核对模型标识。其他服务填写兼容 OpenAI 的 HTTPS 基础地址和支持图片输入的模型。墨架自动追加 /chat/completions，通过 Bearer 传递密钥。密钥按服务和地址分开保存在 Mac 钥匙串。切换服务不会删除旧密钥。</p>
 <div class="visionConfig">
-<div class="row"><label for="aiPort">本机端口</label><code>127.0.0.1</code><input type="number" id="aiPort" min="1024" max="65535" placeholder="1234"><button id="listVision">读取模型</button></div>
+<label for="aiSource">识图服务</label>
+<select id="aiSource"><option value="local">本地模型 · 本机或局域网</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="custom">第三方 API · OpenAI 兼容</option></select>
+<div id="visionCloud" hidden>
+<label id="baseLine">基础地址<input type="url" autocomplete="off" id="aiBase" spellcheck="false" maxlength="380" placeholder="https://api.example.com/v1"></label>
+<label>API 密钥<input type="password" autocomplete="off" id="aiKey" maxlength="2048" spellcheck="false"></label>
+<label class="row"><input id="forgetAI" type="checkbox">保存时删除此服务密钥并停用识图</label>
+</div>
+<div id="visionLocal" class="row"><label>服务 IP<input id="aiHost" autocomplete="off" spellcheck="false" maxlength="48" placeholder="127.0.0.1"></label><label>端口<input type="number" id="aiPort" min="1024" max="65535" placeholder="1234"></label><button id="listVision">读取模型</button></div>
 <label for="aiModel">视觉模型标识（选填）</label>
 <input type="text" id="aiModel" maxlength="200" autocomplete="off" spellcheck="false" placeholder="留空只联网，不调用 AI">
-<select id="visionModels" aria-label="已读取的本机模型" hidden></select>
+<select id="visionModels" aria-label="已读取的模型" hidden></select>
 </div>
 <p id="aiNotice">开启并保存后，两个书架联网无结果或网络异常时，自动把所选章节第一页交给本机模型查验书名。请只选可信、不会向云端转发的本地模型。</p>
 <p role="status" id="aiState"></p>
@@ -126,6 +133,8 @@
 </dialog>
 <dialog id="importBox">
 <div class="row"><h2>导入漫画</h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<label>导入到哪个书架<select id="importMode"><option value="sfw">普通书架</option><option value="nsfw">秘密书架</option></select></label>
+<p>默认选中当前书架。这一批文件都按你的选择归类。</p>
 <button id="pick" class="drop"><i data-icon="folder"></i><b>选择或拖入漫画</b><span>EPUB、PDF、CBZ、ZIP · 可多选，合计上限 4 GB</span></button>
 <input id="files" type="file" accept=".epub,.zip,.cbz,.pdf" multiple hidden>
 <label id="single">书名<input id="importName" maxlength="100"></label>
@@ -133,9 +142,8 @@
 <div id="pdfOptions" hidden><label>PDF 归类<select id="pdfMode"><option value="auto">自动识别作品、卷号和分段</option><option value="parts">同一本书的多个分段</option><option value="apart">每份 PDF 单独成书</option></select></label>
 <label id="pdfVolumeLabel" hidden>所属分册（选填）<input id="pdfVolume" placeholder="如 第1卷" maxlength="40"></label>
 <p id="pdfHint"></p><div id="pdfList"></div></div>
-<label>内容分类<select id="importMode"><option value="sfw">普通书架</option><option value="nsfw">秘密书架 · 加密保存并模糊封面</option></select></label>
-<p>按你的选择分类，不自动识别。批量导入使用同一分类。</p>
 <label id="autoQueryLine" class="row"><input type="checkbox" id="importOnline"><span id="importOnlineText"></span></label>
+<p id="importDisclosure" role="status"></p>
 <div class="where" id="importPath"></div>
 <div class="row bottom"><button id="importChange" class="text">更改存储位置</button><button id="submit" class="primary spacer">确认导入</button></div>
 </dialog>
@@ -158,26 +166,59 @@
 <form id="options">
 <label>制作版本<select name="edition"><option value="A">黑 · 自适应加深</option><option value="B">透亮原版</option><option value="C">原图 · 仅灰度排版</option></select></label>
 <div class="row"><label>阅读方向<select name="mode"><option value="rtl">日漫 · 右到左</option><option value="ltr">普通 · 左到右</option><option value="strip">条漫分页</option></select></label>
-<label>相邻页<select name="pair"><option value="auto">自动拼合</option><option value="off">不拼合</option><option value="cover">跳过封面拼合</option><option value="all">逐对拼合</option></select></label></div>
+<label>相邻页<select name="pair"><option value="auto">自动拼合</option><option value="off">不拼合</option><option value="cover">跳过封面后强制拼合</option><option value="all">强制逐对拼合</option></select></label></div>
 <label>页面方向<select name="layout"><option value="auto">单页竖屏 · 跨页横屏</option><option value="land">全部横屏</option><option value="split">跨页拆成两页</option></select></label>
 <div class="row"><label>导出体积<select name="target"><option value="web">网传 190 MB</option><option value="mail">邮件 34 MB</option></select></label><label>画质<select name="quality"><option value="95">优先 Q95</option><option value="85">轻量 Q85</option></select></label></div>
 <div class="row"><label><input type="checkbox" name="trim" checked> 自动裁边</label><label><input type="checkbox" name="fill" checked> 铺满横屏</label></div>
 </form><p id="buildDest" class="where"></p>
-<button class="checkPair" id="checkFile">拼页校对</button><button class="primary" id="build">制作 EPUB</button><p id="progress"></p><div id="outputs"></div>
+<label class="row reviewOpt"><input type="checkbox" id="reviewFile"><b>人工核对</b><small>先检测拼页并预览，取消勾选则自动制作</small></label><button class="primary" id="build">制作 EPUB</button><p id="progress"></p><div id="outputs"></div>
 </aside></div></dialog>
-<dialog id="proofBox">
-<div class="row"><h2>拼页校对</h2><span id="proofTotal"></span><button class="exit spacer" aria-label="关闭校对">×</button></div>
-<div class="row proofHead"><select id="proofChapter" aria-label="校对章节"></select>
-<select id="proofMode" aria-label="拼页方向"><option value="rtl">日漫 · 右到左</option><option value="ltr">横排 · 左到右</option></select>
-<label><input type="checkbox" id="proofFill"> 铺满横屏</label></div>
-<div id="proofImages"></div>
-<div class="row proofCaption"><b id="proofInfo"></b><span class="spacer" id="proofDims"></span></div>
-<div class="row proofBar">
-<button id="proofPrev" aria-label="上一页原稿">‹</button><input type="number" id="proofPage" min="1" aria-label="本章起始页"><span id="proofCount"></span><button id="proofNext" aria-label="下一页原稿">›</button>
-<div class="row spacer" id="proofTools"><button data-mark="auto">按设置</button><button data-mark="single">本页单独</button><button data-mark="join">拼这两页</button></div></div>
-<p id="proofTip"></p>
-<div class="row"><button class="text" id="resetMarks">清除本章标记</button><button class="primary exit spacer">完成校对</button></div>
+<dialog id="printBox" aria-labelledby="printHeading">
+<div class="printTop row">
+<h2 id="printHeading">成品预览</h2>
+<select id="printChapter" aria-label="预览章节"></select>
+<div id="printTabs" class="row spacer" role="group" aria-label="查看方式">
+<button data-view="before">原稿</button><button data-view="after" aria-pressed="true">成品</button><button data-view="both">对照</button><button data-view="seam">接缝</button>
+</div>
+<button id="exitPrint" class="exit" aria-label="关闭成品预览">×</button>
+</div>
+<div class="printGrid">
+<div class="printArea">
+<div id="printStage">
+<div id="printImages"></div>
+<div id="printWaiting" role="status"></div>
+<button id="printRetry" hidden>重新检测</button>
+<button id="printZoom" hidden>放大</button>
+</div>
+<div class="row printNav">
+<button id="printPrev" aria-label="上一页">‹</button>
+<label for="printPage">原稿第</label><input id="printPage" type="number" min="1" aria-label="跳转到本章原稿页">
+<span id="printCount"></span>
+<button id="printNext" aria-label="下一页">›</button>
+<span id="printResolution" class="spacer"></span>
+</div>
+<div class="row printNotes">
+<div id="printDetail"></div>
+<div id="printTools" class="row spacer"><button data-decision="single">保留单页</button><button data-decision="join">拼这两页</button><button data-decision="auto">恢复自动</button></div>
+</div>
+</div>
+<aside id="printSide">
+<div class="row"><h3>拼页检测</h3><button id="resetPairs" class="text spacer">清除标记</button></div>
+<progress id="scanMeter" value="0" max="1"></progress>
+<p id="scanSummary" role="status"></p>
+<div id="pairIndex"></div>
+<h3 class="printLabel">制作设置</h3>
+<form id="printOptions"></form>
+<p id="masterNote">预览为原版 EPUB 页面。超限时，压缩版或分册的画质可能不同。</p>
+</aside>
+</div>
+<div class="printBottom row">
+<button class="exit" id="printBack">返回调整</button>
+<div id="printStatus" role="status"></div>
+<button id="printConfirm" class="primary spacer" disabled>确认并制作全部</button>
+</div>
 </dialog>
+
 <dialog id="report"><h2>导入结果</h2><p id="reason"></p><button class="exit primary">知道了</button></dialog>
 <div id="toast" role="status" hidden></div>
 <dialog id="reader" aria-label="漫画阅读器">

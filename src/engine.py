@@ -1,4 +1,6 @@
 import vault
+import hashlib,threading
+render_lock=threading.Lock()
 import refine
 import io,zipfile,re,math,uuid,datetime,subprocess
 from xml.sax.saxutils import escape
@@ -14,11 +16,12 @@ def source_count(path):
     if path.suffix=='.pdf':
         with vault.pdf(fitz,path) as doc:return len(doc)
     with vault.archive(path) as z:return len(image_entries(z))
-def sources(path):
+def sources(path,offset=0):
     if path.suffix=='.pdf':
         with vault.pdf(fitz,path) as book:
             if book.needs_pass:raise ValueError('PDF 已加密，请提供解锁副本')
-            for page in book:
+            for index in range(offset,len(book)):
+                page=book[index]
                 r=page.rect
                 scale=min(2*W/r.width,2*H/r.height) if r.height/r.width<2 else 1.3*W/r.width
                 scale=min(scale,math.sqrt(36000000/r.get_area()),30000/max(r.width,r.height))
@@ -28,7 +31,7 @@ def sources(path):
     with vault.archive(path) as z:
         files=image_entries(z)
         if sum(i.file_size for i in files)>12*1024**3:raise ValueError('解压后超过 12 GB')
-        for f in sorted(files,key=lambda i:[int(s) if s.isdigit() else s.lower() for s in re.split(r'(\d+)',i.filename)]):
+        for f in sorted(files,key=lambda i:[int(s) if s.isdigit() else s.lower() for s in re.split(r'(\d+)',i.filename)])[offset:]:
             if f.file_size>256*1024**2:raise ValueError('单图文件过大')
             with z.open(f) as stream,Image.open(stream) as im:
                 if im.width*im.height>60000000:raise ValueError('单图超过 6000 万像素')
@@ -54,7 +57,8 @@ def seam(a):
     flat=(strip.std(0)<7)&((strip.mean(0)>235)|(strip.mean(0)<24))
     pos=np.flatnonzero(~flat)
     return a[:,pos[0]:] if len(pos) and pos[0] else a
-def join(l,r,force,match_gray=True):
+def join(l,r,force,match_gray=True,report=None):
+    if report is None:report={}
     if min(*l.shape,*r.shape)<16:return
     if not force and abs(l.shape[0]/r.shape[0]-1)>.09:return
     h=min(len(l),len(r),5000)
@@ -65,20 +69,45 @@ def join(l,r,force,match_gray=True):
     def norm(a):return ((a-a.mean())/(a.std()+1)).astype('float32')
     scores=cv.matchTemplate(norm(v)[:,None],norm(u[n:-n])[:,None],cv.TM_CCOEFF_NORMED).ravel()
     d=int(scores.argmax())-n
+    peak=float(scores.max())
     if not force:
-        if scores.max()<.80 or min(u.std(),v.std())<25:return
+        if not np.isfinite(peak) or peak<.61 or min(u.std(),v.std())<18:return
+        report['review']='边缘线索不足'
+        if peak<.88 or min(u.std(),v.std())<25:return
+        if abs(d)>max(3,h//80):
+            report['review']='上下错位较大'
+            return
+        # Require local agreement in several independent bands, not just one dark margin.
+        left=u[n:-n]
+        right=v[n+d:h-n+d]
+        support=0
+        for x,y in zip(np.array_split(left,5),np.array_split(right,5)):
+            if min(x.std(),y.std())>15 and np.mean(norm(x)*norm(y))>.71:support+=1
+        if support<3:
+            report['review']='接缝只在局部吻合'
+            return
         for edge in (u,v):
             changes=np.abs(np.diff(edge))>18
             if changes.sum()<10 or sum(section.any() for section in np.array_split(changes,6))<3:return
         # Repeating borders and ruled paper give multiple similarly likely offsets.
         peak=int(scores.argmax())
         far=np.abs(np.arange(len(scores))-peak)>max(3,h//240)
-        if far.any() and scores[far].max()>scores[peak]-.025:return
+        if far.any() and scores[far].max()>scores[peak]-.04:
+            report['review']='重复边框或网纹'
+            return
+        # A shared rectangular frame alone is a poor reason to join two unrelated pages.
+        inner_l=l[:,max(0,l.shape[1]-18):-5].mean(1)
+        inner_r=r[:,5:min(18,r.shape[1])].mean(1)
+        if min(inner_l.std(),inner_r.std())<12 or np.mean(norm(inner_l[n:-n])*norm(inner_r[n+d:h-n+d]))<.38:
+            report['review']='内侧画面不连贯'
+            return
+        report.pop('review',None)
     if not np.isfinite(scores.max()) or scores.max()<.72 or min(u.std(),v.std())<15:d=0
     if d:l=cv.copyMakeBorder(l,max(d,0),max(-d,0),0,0,0,value=255);r=cv.copyMakeBorder(r,max(-d,0),max(d,0),0,0,0,value=255)
     diff=float(np.clip(np.percentile(u,92)-np.percentile(v,92),-12,12))
     if not match_gray:diff=0
     r=cv.addWeighted(r,1,r,0,diff)
+    report.update(seam=l.shape[1],shift=d)
     return np.hstack((l,r)),f'拼合 · 对齐 {d}px · 灰度 {diff:+.0f}'
 def parts(a,strip):
     h,w=a.shape
@@ -132,14 +161,14 @@ def adjust(a,edition=None):
             tuned=cv.min(ink,cv.LUT(ink,lut))
         else:tuned=cv.LUT(sharp,lut)
         yield key,Image.fromarray(tuned),f'黑白场 {black:.0f}–{white:.0f} · γ {gamma*g:.2f} · 对比 {contrast:.2f} · 锐化 {strength:.2f}'
-def pair_result(a,b,mode,pair,num,marks,edition):
+def pair_result(a,b,mode,pair,num,marks,edition,report=None):
     """Explicit joins reserve both pages. A marked single cannot be claimed from the left."""
     if mode=='strip' or marks.get(num)=='single' or num+1 in marks:return
     force=marks.get(num)=='join'
     if not force:
         if pair=='off' or (pair=='cover' and num==1):return
         if a.shape[1]>=a.shape[0] or b.shape[1]>=b.shape[0]:return
-    return join(*((b,a) if mode=='rtl' else (a,b)),force or pair!='auto',match_gray=edition!='C')
+    return join(*((b,a) if mode=='rtl' else (a,b)),force or pair!='auto',match_gray=edition!='C',report=report)
 
 def arrange(a,paired,mode,layout,trim):
     strip=mode=='strip'
@@ -165,30 +194,68 @@ def page_canvas(piece,land,fill):
     result[top:top+v,left:left+u]=cv.resize(piece,(u,v),interpolation=cv.INTER_AREA if s<1 else cv.INTER_CUBIC)
     return result
 
-def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,style="classic",edition="B",images=None,marks=None):
-    marks=marks or {}
-    it=enumerate(sources(path) if images is None else images,1);pending=None;pages=[]
+def groups(images,mode,pair,marks,edition,offset=0):
+    """Visit non-overlapping page groups in exactly the same order for scan and export."""
+    it=enumerate(images,offset+1);pending=None
     while True:
         item=pending or next(it,None);pending=None
         if not item:break
-        num,im=item;through=num; a=np.asarray(im.convert('L'));note=f'原稿 {num}'
+        report={};num,im=item;through=num; a=np.asarray(im.convert('L'));note=f'原稿 {num}'
         strip=mode=='strip'
         if not strip and ((pair!='off' and im.width<im.height) or marks.get(num)=='join'):
             pending=next(it,None)
             if pending:
                 b=np.asarray(pending[1].convert('L'))
-                result=pair_result(a,b,mode,pair,num,marks,edition)
+                result=pair_result(a,b,mode,pair,num,marks,edition,report)
                 if result is not None:
                     through=pending[0];a,desc=result;note+=f'–{pending[0]} · '+desc
                     l,r=(pending[1],im) if mode=='rtl' else (im,pending[1])
                     im=Image.new('RGB',(l.width+r.width,max(l.height,r.height)),'white')
                     im.paste(l);im.paste(r,(l.width,0));pending=None
-        im.thumbnail((1800,3200));im.save(out/f'o{num}.jpg',quality=94)
-        for piece,land in arrange(a,through!=num,mode,layout,trim):
+        yield num,through,im,a,note,report
+
+def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,style="classic",edition="B",images=None,marks=None,trial=None,reuse=None):
+    marks=marks or {}
+    pages=[]
+    offset=trial['offset'] if trial is not None else 0
+    if images is None:images=sources(path,offset)
+    for num,through,im,a,note,report in groups(images,mode,pair,marks,edition,offset):
+        if trial is not None:
+            im.thumbnail((1800,3200))
+            im.save(out/'before.jpg',quality=94)
+        pieces=arrange(a,through!=num,mode,layout,trim)
+        if trial is not None:
+            pieces=list(pieces)
+            pick=trial['piece']
+            pick=len(pieces)-1 if pick<0 else min(pick,len(pieces)-1)
+            trial.update(piece=pick,count=len(pieces),through=through)
+            if through!=num:
+                view=crop(a) if trim else a
+                margin=(view.ctypes.data-a.ctypes.data)%a.strides[0]
+                ratio=(report['seam']-margin)/view.shape[1]
+                if not fill:
+                    scale=min(H/view.shape[1],W/view.shape[0])
+                    ratio=.5+(ratio-.5)*round(view.shape[1]*scale)/H
+                trial['seam']=max(0,min(1,ratio))
+            pieces=[pieces[pick]]
+        for piece,land in pieces:
             w,h=(H,W) if land else (W,H)
             frame=page_canvas(piece,land,fill)
             i=len(pages)+1
             info=dict(src=num,note=note+(' · 横屏' if land else ' · 竖屏'),size=frame.shape[::-1])
+            # Only complete, matching master JPEGs are reused. No source paths or titles in cache keys.
+            cache_key=None
+            if reuse is not None:
+                cache_key=(hashlib.sha256(piece.tobytes()).digest(),piece.shape,land,fill,quality,edition,style,clean)
+                cached=reuse.get(cache_key)
+                if cached is not None:
+                    raw,params=cached
+                    (out/f'{edition}{i}.jpg').write_bytes(raw)
+                    info[edition]=params
+                    info['note']+=' · 复用预览'
+                    if trial is not None:trial['hit']=True
+                    pages.append(info)
+                    continue
             if edition=='C':
                 info['note']+=' · 原图灰度'
                 variants=[('C',Image.fromarray(frame),'仅排版缩放 · 无去纹、超分或调色')]
@@ -196,7 +263,7 @@ def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,
                 import v4
                 desc=('浓墨' if edition=='A' else '透亮高对比') if style=='bright' else 'V4 斜纹抑制' if style=='periodic' else 'V4 保线去纹' if style=='lines' else 'V4 自然保纹' if style=='natural' else 'V4 强去纹'
                 info['note']+=' · '+desc+' · Anime4K ×2'
-                soft,normal,bold=v4.stages(piece,'periodic' if style=='bright' else style,w,h,log)
+                with render_lock:soft,normal,bold=v4.stages(piece,'periodic' if style=='bright' else style,w,h,log)
                 chosen=bold if edition=='A' else normal
                 output=page_canvas(chosen,land,fill)
                 if edition=='A':
@@ -221,8 +288,13 @@ def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,
             for key,img,params in variants:
                 img.save(out/f'{key}{i}.jpg',quality=quality,subsampling=0,optimize=True,dpi=(300,300))
                 info[key]=params
+                if trial is not None and cache_key is not None:
+                    reuse[cache_key]=((out/f'{key}{i}.jpg').read_bytes(),params)
+                    while len(reuse)>40 or sum(len(item[0]) for item in reuse.values())>48*1024**2:
+                        reuse.pop(next(iter(reuse)))
             pages.append(info)
             log(f'已制作 {i} 页 · '+info['note'])
+        if trial is not None:break
         log(f"已处理原稿 {through} · 已制作 {len(pages)} 页")
     if not pages:raise ValueError('没有可读页面')
     return pages

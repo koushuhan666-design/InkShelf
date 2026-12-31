@@ -200,7 +200,7 @@ $('reverse').onclick=()=>{descending=!descending;batch=0;drawDetail(activeWork()
 $('describe').onclick=()=>{
  const w=activeWork();
  resetLookup();$('metadataSearch').open=false;$('metadataQuery').value=w.name.trim().slice(0,80);
- $('metadataPrivacy').textContent=(w.private?'秘密书架 · ':'')+'联网时只向 Bangumi 提交上方搜索词，可先修改。';
+ $('metadataPrivacy').textContent=(w.private?'秘密书架 · ':'')+'仅向 Bangumi 提交搜索词，可先修改。'+(activeAI.enabled&&activeAI.base?'查不到时，'+(w.private?'每次经确认才会':'将自动')+'把第一页发送到 '+activeAI.base+'。':'');
  $('metaName').value=w.name;$('metaAuthor').value=w.author;$('metaSummary').value=w.summary;
  $('metaCover').replaceChildren(...w.books.map(b=>new Option(b.title+' · '+b.format,b.id)));$('metaCover').value=w.cover.id;modal('describeBox')
 };
@@ -290,7 +290,8 @@ async function prepareCollection(list,send){
  const count=list.length,pages=list.reduce((n,e)=>n+e.end-e.start+1,0);
  const span=count===1?(head.label===w.name?'':' · '+head.label):count===w.episodes.length?' · 全 '+count+' '+w.unit:
   last.index-head.index+1===count?' · 第 '+(head.index+1)+'–'+(last.index+1)+' '+w.unit:' · 选集 '+count+' '+w.unit;
- $('checkSelection').textContent='拼页校对';
+ $('reviewSelection').checked=false;
+ makeForm.elements.pair.value='auto';
  const plan={list:list.map(e=>({...e,marks:{}})),send,work:workId,mode};pendingCollection=plan;
  $('archivePlan').hidden=!send;
  $('autoArchive').checked=false;
@@ -324,7 +325,9 @@ async function updateRecipient(plan){
  }
 }
 $('collectionBox').onclose=()=>{pendingCollection=null;$('collectionList').replaceChildren();$('recipientInfo').textContent=''};
-$('submitCollection').onclick=async()=>{
+$('reviewSelection').onchange=()=>{$('submitCollection').textContent=$('reviewSelection').checked?'检测并预览':pendingCollection?.send?'确认制作并发送':'开始制作'};
+$('submitCollection').onclick=()=>$('reviewSelection').checked?openPrint(false):commitCollection();
+async function commitCollection(previewToken='',pairable=false){
  const plan=pendingCollection,title=$('collectionTitle').value.trim();
  if(!plan||converting||plan.work!==workId||plan.mode!==mode)return;
  if(!title)return notify('请填写书名');
@@ -333,97 +336,149 @@ $('submitCollection').onclick=async()=>{
  converting=true;$('submitCollection').disabled=true;
  try{
   const d=Object.fromEntries(new FormData(makeForm));
-  d.quality=+d.quality;d.title=title;d.send=send;d.tokens={};
+  d.quality=+d.quality;d.previewToken=previewToken;d.title=title;d.send=send;d.tokens={};
   if(send){d.target='mail';d.recipient=recipient;d.sender=plan.sender;
    d.autoArchive=$('autoArchive').checked;
    if(d.autoArchive){d.archiveName=$('archiveName').value.trim();if(!d.archiveName)return notify('请填写收藏夹名称')}
   }
-  d.chapters=list.map(e=>({id:e.b.id,start:e.start,end:e.end,label:e.label,marks:e.marks}));
+  d.chapters=list.map(e=>({id:e.b.id,start:e.start,end:e.end,label:e.label,marks:previewToken&&pairable?e.marks:{}}));
   for(const b of new Map(list.map(e=>[e.b.id,e.b])).values()){
    if(plan!==pendingCollection||mode!==plan.mode)return;
    if(b.private){await auth(b);d.tokens[b.id]=tokens[b.id]}
   }
   if(plan!==pendingCollection||mode!==plan.mode||!$('collectionBox').open)return;
+  if(previewToken&&(printJob?.token!==previewToken||!$('printBox').open))return;
   await api('collection',d);
   if(plan===pendingCollection){
    chosenEpisodes.clear();$('collectionBox').close();$('workFiles').open=true;
    notify(send?'已加入制作和发送队列':'已加入制作队列')
   }
-  await refresh()
+  await refresh();return true
  }finally{
   converting=false;$('submitCollection').disabled=false;
   if(activeWork())syncChoice(activeWork())
  }
 };
 
-let visionRev=0,autoQueries={sfw:false,nsfw:false};
-function showLookupState(enabled){
- $('lookupSummary').textContent=enabled?'优先联网 · 本地 AI 备选已开启':'优先联网 · 本地 AI 已关闭'
+let visionRev=0,autoQueries={sfw:false,nsfw:false},savedAI={},activeAI={};
+const aiNames={local:'本地 AI',openai:'OpenAI',deepseek:'DeepSeek',custom:'第三方 API'};
+const aiBases={openai:'https://api.openai.com/v1',deepseek:'https://api.deepseek.com'};
+function showLookupState(enabled,provider='local',base=''){
+ activeAI={enabled,provider,base};
+ $('lookupSummary').textContent=enabled?'优先联网 · '+aiNames[provider]+' 备选已开启':'优先联网 · AI 已关闭'
+}
+function importDisclosure(){
+ const priv=$('importMode').value==='nsfw',shelf=priv?'秘密书架':'普通书架';
+ if(!uploading)$('submit').textContent='导入到'+shelf;
+ let text=priv?'原稿和成品加密保存，封面默认模糊。':'普通文件保存在所选目录，共享用户可能看到。';
+ if(!$('importOnline').checked)text+='本次不自动查询或识图。';
+ else if(!activeAI.enabled)text+='只查文字，不传图片。';
+ else if(!activeAI.base)text+='查不到时交给本机模型识别第一页。';
+ else text+='查不到时，'+(priv?'每次征得你确认才会':'将自动')+'把第一页发送到 '+activeAI.base+'。';
+ $('importDisclosure').textContent=text
 }
 function updateImportQuery(){
  const priv=$('importMode').value==='nsfw';
  $('importOnline').checked=autoQueries[priv?'nsfw':'sfw'];
- $('importOnlineText').textContent=priv?'自动联网查询，将秘密书架的书名或编号发送给 Bangumi':'自动联网查询，将书名或编号发送给 Bangumi'
+ $('importOnlineText').textContent=priv?'自动联网查询，将秘密书架的书名或编号发送给 Bangumi':'自动联网查询，将书名或编号发送给 Bangumi';
+ importDisclosure()
 }
-$('importMode').onchange=updateImportQuery;
+$('importOnline').onchange=importDisclosure;
+$('importMode').onchange=()=>{
+ if($('importSeries').value===activeWork()?.name)$('importSeries').value='';
+ if($('importMode').value===mode)$('importSeries').setAttribute('list','workNames');else $('importSeries').removeAttribute('list');
+ updateImportQuery()
+};
 function aiState(message,error=false){
  $('aiState').textContent=message;$('aiState').dataset.error=String(error)
 }
-function aiSummary(){
- aiState($('useVision').checked&&$('aiModel').value.trim()?'已选择本地 AI。联网有结果时不读取图片。':'仅联网查询，不调用本地 AI。')
+function aiHost(){return $('aiHost').value.trim().toLowerCase()||'127.0.0.1'}
+function lanAddress(){
+ const host=aiHost();
+ return ['127.0.0.1','localhost','::1'].includes(host)?'':'http://'+(host.includes(':')?'['+host+']':host)+':'+aiPort()+'/v1'
 }
+function aiSummary(){
+ const provider=$('aiSource').value,local=provider==='local',ready=$('useVision').checked&&$('aiModel').value.trim();
+ const url=aiBases[provider]||$('aiBase').value.trim().replace(/\/+$/,'');
+ const saved=provider===savedAI.provider&&url===savedAI.base&&savedAI.keySaved;
+ $('aiKey').placeholder=saved?'已存入钥匙串，留空沿用':'填写该服务的 API 密钥';
+ $('aiNotice').textContent=local&&lanAddress()?'局域网使用未加密 HTTP。请仅连接可信设备。查不到时，普通书架会自动发第一页到 '+lanAddress()+'，秘密书架每次确认。':local?'查不到或联网失败时交给本机模型识别第一页。请使用可信且不向云端转发的模型。':'查不到或联网失败时，普通书架会自动上传第一页，秘密书架每次单独确认。接收方为 '+(url||'你填写的服务')+'，可能产生费用。';
+ aiState($('useVision').checked&&!ready?'模型标识为空，保存后将跳过 AI。':ready?'已选择'+aiNames[provider]+'。联网有匹配时不会自动识图。':'仅联网查询。关闭开关或清空模型标识即可跳过 AI。')
+}
+function chooseProvider(){
+ const provider=$('aiSource').value,local=provider==='local',same=provider===savedAI.provider;
+ visionRev++;$('visionLocal').hidden=!local;$('visionCloud').hidden=local;
+ $('baseLine').hidden=provider!=='custom';$('listVision').disabled=false;
+ $('aiKey').value='';$('forgetAI').checked=false;$('aiKey').disabled=false;
+ $('aiBase').value=same&&provider==='custom'?savedAI.base:'';
+ $('aiModel').value=same?savedAI.model:({openai:'gpt-5.4-mini',deepseek:'deepseek-flash'})[provider]||'';
+ $('useVision').checked=same&&savedAI.enabled;
+ $('visionModels').hidden=true;$('visionModels').replaceChildren();aiSummary()
+}
+$('aiSource').onchange=chooseProvider;
+$('aiBase').oninput=()=>{$('aiKey').value='';$('forgetAI').checked=false;$('aiKey').disabled=false;aiSummary()};
+$('forgetAI').onchange=()=>{
+ $('aiKey').disabled=$('forgetAI').checked;
+ if($('forgetAI').checked){$('aiKey').value='';$('useVision').checked=false}
+ aiSummary()
+};
 async function lookupSettings(){
  const seq=++visionRev,from=$('describeBox').open?$('describeBox'):$('preferenceBox');
  const opts=await api('vision-settings');
  if(seq!==visionRev||!from.open)return;
- $('autoSfw').checked=opts.autoSfw;$('autoNsfw').checked=opts.autoNsfw;
- $('useVision').checked=opts.enabled;$('aiPort').value=opts.port;$('aiModel').value=opts.model;
- $('visionModels').hidden=true;$('visionModels').replaceChildren();$('listVision').disabled=false;
+ savedAI=opts;$('autoSfw').checked=opts.autoSfw;$('autoNsfw').checked=opts.autoNsfw;
+ $('aiHost').value=opts.host||'127.0.0.1';$('aiPort').value=opts.port;$('aiSource').value=opts.provider;chooseProvider();
  $('aiGuide').hidden=true;$('aiExplain').setAttribute('aria-expanded','false');
- aiSummary();modal('lookupBox');$('lookupBox').scrollTop=0
+ modal('lookupBox');$('lookupBox').scrollTop=0
 }
 $('openLookup').onclick=lookupSettings;
-$('lookupBox').onclose=()=>{visionRev++;$('aiModel').value='';$('visionModels').replaceChildren()};
+$('lookupBox').onclose=()=>{visionRev++;$('aiKey').value='';$('aiModel').value='';$('visionModels').replaceChildren()};
 $('aiExplain').onclick=()=>{$('aiGuide').hidden=!$('aiGuide').hidden;$('aiExplain').setAttribute('aria-expanded',String(!$('aiGuide').hidden))};
-$('aiPort').oninput=()=>{
+$('aiHost').oninput=$('aiPort').oninput=()=>{
  visionRev++;$('listVision').disabled=false;$('visionModels').hidden=true;$('visionModels').replaceChildren();
  $('aiModel').value='';$('useVision').checked=false;aiSummary()
 };
-$('useVision').onchange=()=>{
- if($('useVision').checked&&!$('aiModel').value.trim())aiState('请先读取模型或填写模型标识。留空保存会关闭本地 AI。');
- else aiSummary()
-};
-$('aiModel').oninput=()=>{$('useVision').checked=!!$('aiModel').value.trim();aiSummary()};
+$('useVision').onchange=aiSummary;
+$('aiModel').oninput=aiSummary;
 $('visionModels').onchange=()=>{$('aiModel').value=$('visionModels').value;$('aiModel').oninput()};
 function aiPort(){return $('aiPort').value===''?1234:Number($('aiPort').value)}
 $('listVision').onclick=async()=>{
  const seq=++visionRev;
- $('listVision').disabled=true;$('visionModels').hidden=true;aiState('正在读取本机模型列表，不发送图片…');
+ $('listVision').disabled=true;$('visionModels').hidden=true;aiState('正在读取模型列表，不发送图片…');
  try{
-  const {models}=await api('vision-models',{port:aiPort()});
+  const {models}=await api('vision-models',{port:aiPort(),host:aiHost()});
   if(seq!==visionRev||!$('lookupBox').open)return;
   if(!models.length)return aiState('已连接，但模型列表为空。请先加载视觉模型。',true);
   $('visionModels').replaceChildren(new Option('选择本机视觉模型',''),...models.map(m=>new Option(m,m)));
   $('visionModels').hidden=false;
-  aiState('读取到 '+models.length+' 个模型。请选择支持图片输入的本机模型。')
+  aiState('读取到 '+models.length+' 个模型。请选择支持图片输入的模型。')
  }catch(e){if(seq===visionRev)aiState(e.message,true)}
  finally{if(seq===visionRev)$('listVision').disabled=false}
 };
 $('saveLookup').onclick=async()=>{
- const model=$('aiModel').value.trim(),enabled=$('useVision').checked&&!!model;
- const data={enabled,model,port:aiPort(),autoSfw:$('autoSfw').checked,autoNsfw:$('autoNsfw').checked};
- if(!model&&(!Number.isInteger(data.port)||data.port<1024||data.port>65535))data.port=1234;
+ const model=$('aiModel').value.trim(),provider=$('aiSource').value,cloud=provider!=='local',forget=cloud&&$('forgetAI').checked;
+ const enabled=$('useVision').checked&&!!model&&!forget;
+ const data={enabled,provider,model,host:cloud?savedAI.host:aiHost(),port:cloud?savedAI.port:aiPort(),autoSfw:$('autoSfw').checked,autoNsfw:$('autoNsfw').checked};
+ if(!cloud&&enabled&&lanAddress()&&(!savedAI.enabled||savedAI.base!==lanAddress())&&
+    !confirm('启用局域网模型 '+lanAddress()+'？使用未加密 HTTP。联网查询无结果或失败时，普通书架自动发送第一页，秘密书架每次单独确认。'))return;
+ if(cloud){
+  data.base=aiBases[provider]||$('aiBase').value.trim();data.apiKey=$('aiKey').value.trim();data.forget=forget;
+  if(!data.base&&(enabled||forget||data.apiKey))return aiState('请先填入服务的 HTTPS 基础地址。',true);
+  if(forget&&!confirm('从钥匙串删除 '+data.base+' 的 API 密钥并停用识图？'))return;
+  if(enabled&&(!savedAI.enabled||provider!==savedAI.provider||data.base!==savedAI.base||model!==savedAI.model)&&
+     !confirm('启用 '+data.base+' 的 '+model+'？\n联网查询无结果或失败时，普通书架会自动发送第一页。秘密书架每次发送前都要确认。服务商可能计费。'))return
+ }
+ if((cloud||!model)&&(!Number.isInteger(data.port)||data.port<1024||data.port>65535))data.port=1234;
  $('saveLookup').disabled=true;
  try{
-  await api('vision-settings',data);
-  autoQueries={sfw:data.autoSfw,nsfw:data.autoNsfw};showLookupState(enabled);
-  $('lookupBox').close();notify(enabled?'已保存，优先联网，查不到再用本地 AI':'已保存，仅联网查询')
+  const conf=await api('vision-settings',data);
+  autoQueries={sfw:conf.autoSfw,nsfw:conf.autoNsfw};showLookupState(conf.enabled,conf.provider,conf.base);
+  $('lookupBox').close();notify(conf.enabled?'已保存，查不到再用'+aiNames[conf.provider]:'已保存，仅联网查询')
  }catch(e){aiState(e.message,true)}
  finally{$('saveLookup').disabled=false}
 };
-
 let catalogueRev=0,activeLookup=null;
-const importedResults=new Map(),queuedImports={sfw:new Set(),nsfw:new Set()};
+const importedResults=new Map(),queuedImports={sfw:new Map(),nsfw:new Map()};
 let lookupQueue=Promise.resolve();
 function discardLookups(){
  catalogueRev++;activeLookup=null;importedResults.clear();lookupQueue=Promise.resolve();
@@ -432,9 +487,9 @@ function discardLookups(){
 }
 function lookupLabel(w){
  const result=importedResults.get(w.cover.id);
- return !result?'联网查资料':result.pending?'查询中…':result.items?.length?'核对资料':result.failed?'查询失败 · 查看':'未查到 · 查看'
+ return !result?'联网查资料':result.pending?'查询中…':result.items?.length?'核对资料':result.failed?(result.settings?'AI 查验失败 · 查看':'查询失败 · 查看'):'未查到 · 查看'
 }
-async function queryTitles(b,query,valid,progress,localOnly=false){
+async function queryTitles(b,query,valid,progress,localOnly=false,policy=activeAI){
  let reason='未查到匹配作品。',failed=false;
  if(!localOnly){
   progress('正在联网查询 Bangumi…');
@@ -449,23 +504,40 @@ async function queryTitles(b,query,valid,progress,localOnly=false){
  let conf;
  try{conf=await api('vision-settings')}catch(e){return {items:[],failed:true,message:reason+' 无法读取检索设置。',settings:true}}
  if(!valid())return;
- if(!conf.enabled||!conf.model)return {items:[],failed,message:reason+' 可改用原名、简称或编号重试，也可以手动填写。'};
- progress(reason+' 正在用本地 AI 查验第一页…');
+ if(!conf.enabled||!conf.model)return {items:[],failed,message:reason+' AI 未启用，已跳过。原书名已保留。'};
+ const cloud=!!conf.base,name=conf.provider==='local'&&cloud?'局域网 AI':aiNames[conf.provider];
+ if(cloud&&(!policy.enabled||policy.provider!==conf.provider||policy.base!==conf.base))
+  return {items:[],message:reason+' 识图服务已变更，本次没有上传。请重新查询。'};
  let grant;
  try{
-  if(b.private)grant=await api('unlock/'+b.id,{});
+  const params={unmatched:true,fallback:true};
+  if(cloud){
+   params.target={provider:conf.provider,base:conf.base,model:conf.model};
+   if(b.private){
+    const ok=confirm('秘密书架 · 仅本次\n允许将《'+b.title+'》的第一页以图片发送到 '+conf.base+'（'+conf.model+'）识别书名吗？\n'+(conf.provider==='local'?'局域网使用未加密 HTTP。':'服务商可能保存图片或收取费用。')+'取消将保留原名。');
+    if(!ok)return {items:[],message:reason+' 已取消，本次没有上传图片，原名已保留。'}
+   }
+  }
   if(!valid())return;
-  const item=await api('first-title/'+b.id+(grant?'?token='+grant.token:''),{unmatched:true,fallback:true});
+  progress(reason+' 正在用'+name+'查验第一页…');
+  if(b.private&&!tokens[b.id])grant=await api('unlock/'+b.id,{});
   if(!valid())return;
-  return {items:[item],message:reason+' 本地 AI 提供了简体中文书名建议，请对照原题核实。'}
+  const uri=b.id+(b.private?'?token='+(grant?.token||tokens[b.id]):'');
+  if(cloud&&b.private){
+   params.consent=(await api('vision-consent/'+uri,{target:params.target})).ticket;
+   if(!valid())return
+  }
+  const item=await api('first-title/'+uri,params);
+  if(!valid())return;
+  return {items:[item],message:reason+' '+name+' 提供了简体中文书名建议，请对照原题核实。'}
  }catch(e){
-  return {items:[],failed:true,settings:true,message:reason+'\n本地 AI 查验失败，原书名已保留。'+e.message}
+  return {items:[],failed:true,settings:true,message:reason+'\n'+name+' 查验失败，原书名已保留。'+e.message}
  }finally{
   if(grant)api('lock',{[b.id]:grant.token}).catch(()=>{})
  }
 }
-function enqueueImports(ids,target){
- for(const id of ids)queuedImports[target].add(id);
+function enqueueImports(ids,target,policy=activeAI){
+ for(const id of ids)queuedImports[target].set(id,policy);
  processImports()
 }
 function processImports(){
@@ -475,8 +547,9 @@ function processImports(){
  for(const w of workList){
   const ids=w.books.filter(b=>pending.has(b.id)).map(b=>b.id);
   if(!ids.length||w.demo)continue;
+  const policy=pending.get(ids[0]);
   for(const id of ids)pending.delete(id);
-  const b=w.cover,key=b.id,query=w.name.trim().slice(0,80);
+  const b=w.books.find(x=>x.id===ids[0]),key=w.cover.id,query=w.name.trim().slice(0,80);
   if(!query||importedResults.has(key))continue;
   const record={pending:true,query,message:'等待联网查询…'};
   importedResults.set(key,record);
@@ -488,7 +561,7 @@ function processImports(){
   };
   lookupQueue=lookupQueue.then(async()=>{
    if(!valid())return;
-   const response=await queryTitles(b,query,valid,message=>{record.message=message;update()});
+   const response=await queryTitles(b,query,valid,message=>{record.message=message;update()},false,policy);
    if(!valid()||!response)return;
    Object.assign(record,response,{pending:false});update();
    if(!workId&&!document.querySelector('dialog[open]'))drawWorks();
@@ -510,7 +583,7 @@ $('metadataQuery').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDe
 function presentLookup(record,seq){
  if(seq!==catalogueRev||!$('describeBox').open)return;
  const results=$('metadataMatches');
- results.replaceChildren();results.scrollTop=0;$('metadataStatus').textContent=record.message;
+ results.replaceChildren();results.scrollTop=0;$('metadataStatus').textContent=record.message;$('metadataStatus').dataset.error=String(!!record.failed);
  $('lookup').disabled=!!record.pending;
  if(record.pending)return;
  for(const item of record.items){
@@ -530,7 +603,7 @@ function presentLookup(record,seq){
  if(record.network&&!activeWork()?.demo){
   api('vision-settings').then(conf=>{
    if(seq!==catalogueRev||!$('describeBox').open||!conf.enabled||!conf.model)return;
-   const alt=node('button','text','都不匹配，用本地 AI 查验第一页');
+   const alt=node('button','text','都不匹配，用'+aiNames[conf.provider]+'查验第一页');
    alt.onclick=()=>runLookup(true);results.append(alt)
   }).catch(()=>{})
  }
@@ -545,7 +618,7 @@ async function runLookup(localOnly=false){
  if(!query)return notify('请先填写书名或编号。');
  resetLookup();
  const seq=catalogueRev,valid=()=>seq===catalogueRev&&$('describeBox').open&&$('metaCover').value===b.id;
- $('lookup').disabled=true;
+ $('lookup').disabled=true;$('metadataStatus').dataset.error='false';
  try{
   const result=await queryTitles(b,query,valid,message=>{if(valid())$('metadataStatus').textContent=message});
   if(valid()&&result)presentLookup(result,seq)
@@ -560,76 +633,255 @@ $('lookupWork').onclick=()=>{
  else runLookup()
 };
 
-let fileProof=null,proofJob=null,proofSeq=0;
-function startProof(files,form,origin,first=1){
- if(!files?.length)return;
- if(form.elements.mode.value==='strip'||form.elements.layout.value==='split')return notify('条漫分页或跨页拆分不使用拼页，请先切换到左右阅读和跨页横屏。');
- proofJob={files,form,origin};
- $('proofChapter').replaceChildren(...files.map((f,i)=>new Option(numberLabel(i)+'　'+f.label,i)));
- $('proofMode').value=form.elements.mode.value;
- $('proofFill').checked=form.elements.fill.checked;
- modal('proofBox');showProof(first)
+let fileProof=null,printJob=null;
+const printItem=()=>printJob?.files[printJob.index];
+const printLength=f=>f.end-f.start+1;
+const printValid=j=>j===printJob&&$('printBox').open;
+function printReady(j){
+ $('printConfirm').disabled=!j.done||!j.ready||!!j.error||j.saving;
+ $('printStatus').textContent=j.error||(!j.done?'正在按章节检测拼页，未确认前不会制作或发送。':j.send?'发送至 '+j.recipient+' · '+j.files.length+' 个章节'+(j.private?' · 邮箱和 Kindle 会保留可读副本':''):'共 '+j.files.length+' 个章节 · 未手动拼合的待核对页保持分开。')
 }
-$('checkFile').onclick=()=>startProof([fileProof],$('options'),$('checkFile'),+$('range').value);
-$('checkSelection').onclick=()=>startProof(pendingCollection?.list,makeForm,$('checkSelection'));
-const proofEntry=()=>proofJob.files[+$('proofChapter').value];
-async function showProof(n){
- if(!proofJob)return;
- const seq=++proofSeq,{form}=proofJob,f=proofEntry(),len=f.end-f.start+1;
- n=Math.min(len,Math.max(1,Math.floor(n)||1));
- if(f.marks[n-1]==='join')n--;
- const pane=$('proofImages');pane.replaceChildren();$('proofPage').value=n;$('proofPage').max=len;
- $('proofCount').textContent='/ '+len;$('proofPrev').disabled=n===1;$('proofNext').disabled=n+(f.marks[n]==='join'?2:1)>len;
- $('proofTotal').textContent=Object.keys(f.marks).length+' 处标记';
- $('proofInfo').textContent='正在读取原稿…';$('proofDims').textContent='';
- for(const btn of $('proofTools').children){
-  btn.classList.toggle('on',btn.dataset.mark===(f.marks[n]||'auto'));
-  btn.disabled=btn.dataset.mark==='join'&&n===len
+function selectView(view){
+ const j=printJob;if(!j?.page)return;
+ const p=j.page,area=$('printImages');
+ if(view==='seam'&&!p.seam)view='after';
+ j.view=view;area.replaceChildren();area.className='';area.scrollTop=area.scrollLeft=0;
+ for(const btn of $('printTabs').children){
+  btn.disabled=btn.dataset.view==='seam'&&!p.seam;
+  btn.setAttribute('aria-pressed',String(view===btn.dataset.view))
  }
- $('resetMarks').disabled=!Object.keys(f.marks).length;
- $('proofTip').textContent='按当前两页试排，整章按顺序匹配。手动标记优先，仅对本次制作生效。'+($('proofFill').checked?'横屏拉伸铺满，比例可能变化。':'等比保留画面，可能留白。');
- try{
-  if(f.b.private&&!tokens[f.b.id])await auth(f.b);
-  if(seq!==proofSeq)return;
-  const d=Object.fromEntries(new FormData(form));d.quality=+d.quality;
-  const r=await api(link('proof/'+f.b.id,f.b.id),{...d,marks:f.marks,start:f.start,end:f.end,page:n});
-  if(seq!==proofSeq)return;
-  for(const item of r.images){
-   const im=node('img');im.alt='排版预览';im.src='data:image/jpeg;base64,'+item.data;pane.append(im)
-  }
-  const range='原稿 '+(n+f.start-1)+(n<len?'–'+(n+f.start):'')+' 页';
-  $('proofInfo').textContent=range+' · '+r.note;
-  $('proofDims').textContent=r.images.map(i=>i.size.join(' × ')).join('  /  ')
- }catch(err){if(seq===proofSeq)$('proofInfo').textContent=err.message}
+ $('printZoom').hidden=view==='seam'||view==='both';$('printZoom').textContent='放大';
+ if(view==='seam'){
+  const canvas=node('canvas'),im=p.after;
+  canvas.width=Math.min(im.naturalWidth,560);canvas.height=im.naturalHeight;
+  const x=Math.max(0,Math.min(im.naturalWidth-canvas.width,Math.round(im.naturalWidth*p.seam-canvas.width/2)));
+  canvas.getContext('2d').drawImage(im,-x,0);canvas.setAttribute('aria-label','成品接缝局部，上下滚动查看');
+  area.className='seamView';area.append(canvas);return
+ }
+ for(const key of view==='both'?['before','after']:[view]){
+  const fig=node('figure');fig.append(p[key]);
+  if(view==='both')fig.append(node('figcaption','',key==='before'?'原稿':'成品'));
+  area.append(fig)
+ }
 }
-$('proofChapter').onchange=()=>showProof(1);
-$('proofMode').onchange=()=>{proofJob.form.elements.mode.value=$('proofMode').value;showProof(+$('proofPage').value)};
-$('proofFill').onchange=()=>{proofJob.form.elements.fill.checked=$('proofFill').checked;showProof(+$('proofPage').value)};
-$('proofPage').onchange=e=>showProof(+e.target.value);
-$('proofPage').onkeydown=e=>{if(e.key==='Enter')e.target.blur()};
-$('proofPrev').onclick=()=>showProof(+$('proofPage').value-1);
-$('proofNext').onclick=()=>{const n=+$('proofPage').value;showProof(n+(proofEntry().marks[n]==='join'?2:1))};
-$('proofTools').onclick=e=>{
- const key=e.target.dataset.mark;if(!key)return;
- const n=+$('proofPage').value,marks=proofEntry().marks;
- if(key==='auto')delete marks[n];
- else{
-  if(key==='join'&&marks[n+1]){
-   if(!confirm('下一页已有标记，改为与当前页拼合？'))return;
-   delete marks[n+1]
-  }
-  marks[n]=key
- }
- showProof(n)
+$('printTabs').onclick=e=>{if(e.target.dataset.view)selectView(e.target.dataset.view)};
+$('printZoom').onclick=()=>{
+ const area=$('printImages'),on=area.classList.toggle('expanded');
+ $('printZoom').textContent=on?'适应窗口':'放大';
+ area.scrollLeft=(area.scrollWidth-area.clientWidth)/2;area.scrollTop=0
 };
-$('resetMarks').onclick=()=>{proofEntry().marks={};showProof(+$('proofPage').value)};
-$('proofBox').onclose=()=>{
- proofSeq++;$('proofImages').replaceChildren();$('proofChapter').replaceChildren();
- if(proofJob){
-  const count=proofJob.files.reduce((s,f)=>s+Object.keys(f.marks).length,0);
-  proofJob.origin.textContent='拼页校对'+(count?' · '+count+' 处标记':'')
+function printData(j,f,n){
+ const d=Object.fromEntries(new FormData(j.form));
+ d.pair=j.form.elements.pair.value;d.quality=+d.quality;if(j.send)d.target='mail';
+ return {...d,start:f.start,end:f.end,page:n,single:j.single,marks:j.pairable?f.marks:{},previewToken:j.token}
+}
+async function printRequest(j,action,f,n,piece=0){
+ if(f.b.private&&!tokens[f.b.id]){
+  j.grants??=new Map();
+  if(!j.grants.has(f.b.id))j.grants.set(f.b.id,auth(f.b).finally(()=>j.grants.delete(f.b.id)));
+  await j.grants.get(f.b.id)
  }
- proofJob=null
+ if(!printValid(j))throw Error('已取消');
+ return api(link('preview/'+action+'/'+f.b.id,f.b.id),{...printData(j,f,n),piece})
+}
+function printWait(j,message,error=false){
+ j.ready=false;j.page=null;
+ $('printWaiting').textContent=message;$('printWaiting').classList.toggle('loading',!error);
+ $('printRetry').hidden=!error;$('printZoom').hidden=true;$('printImages').replaceChildren();
+ $('printTools').hidden=true;$('printResolution').textContent=$('printDetail').textContent='';
+ $('printNext').disabled=$('printPrev').disabled=true;
+ for(const button of $('printTabs').children)button.disabled=true;
+ printReady(j)
+}
+function drawIndex(j){
+ let joins=0,weak=0,marked=0;
+ const buttons=[];
+ for(const [index,f] of j.files.entries()){
+  for(const [page,decision] of Object.entries(f.marks))if(decision==='single'&&j.pairable)marked++;
+  for(const r of f.rows){
+   if(r.kind==='review')weak++;else joins++;
+   const btn=node('button',r.kind);
+   const page=(j.files.length>1?numberLabel(index)+' · ':'')+r.page+'–'+(r.page+1);
+   btn.append(node('b','',page),node('span','',({review:'待核对 · 分开',auto:'自动拼合',manual:'手动拼合',forced:'逐对拼合'})[r.kind]),node('small','spacer','查看 ›'));
+   btn.title=r.note;btn.setAttribute('aria-current',String(index===j.index&&r.page===j.n));
+   btn.onclick=()=>gotoPrint(index,r.page,0,r.kind==='review'?'both':'seam');
+   buttons.push(btn)
+  }
+ }
+ const area=$('pairIndex'),y=area.scrollTop;area.replaceChildren(...buttons);area.scrollTop=y;
+ const through=j.files.reduce((n,f)=>n+f.checked,0);
+ $('scanMeter').value=through;
+ $('scanSummary').textContent=!j.pairable?'条漫和跨页拆分按单页处理。':
+  (j.done?'已检测 '+through+' 页':'检测中 '+through+'/'+j.total)+' · 拼合 '+joins+' 处 · 待核对 '+weak+' 处'+(marked?' · 单页标记 '+marked:'');
+ $('resetPairs').disabled=!j.pairable||!j.files.some(f=>Object.keys(f.marks).length);
+ printReady(j)
+}
+function gotoPrint(index,n,piece=0,view){
+ const j=printJob;if(!j||j.saving)return;
+ j.index=index;const f=printItem(),len=printLength(f);
+ j.n=Math.max(1,Math.min(len,Math.floor(n)||1));j.piece=piece;
+ if(view)j.view=view;
+ $('printChapter').value=index;$('printPage').max=len;$('printPage').value=j.n;
+ $('printCount').textContent='/ '+len;
+ const seq=++j.seq;
+ if(j.n>f.checked){
+  j.waiting=true;printWait(j,'正在检测这一页之前的拼合顺序…');return
+ }
+ j.waiting=false;
+ if(f.rows.some(r=>r.page===j.n-1&&r.kind!=='review'))j.n--;
+ $('printPage').value=j.n;
+ printWait(j,j.form.elements.edition.value==='C'?'正在灰度排版…':'正在去网纹、超分并应用制作设置…');
+ drawIndex(j);
+ const valid=()=>printValid(j)&&seq===j.seq;
+ (async()=>{
+  const r=await printRequest(j,'render',f,j.n,piece);
+  if(!valid())return;
+  await Promise.all(['before','after'].map(async key=>{
+   const im=new Image();im.alt=key==='before'?'原稿':'成品';im.src='data:image/jpeg;base64,'+r[key];r[key]=im;await im.decode()
+  }));
+  if(!valid())return;
+  j.page=r;j.ready=true;j.piece=r.piece;
+  $('printWaiting').classList.remove('loading');$('printWaiting').textContent='';
+  $('printResolution').textContent=r.size.join(' × ')+(r.hit?' · 已复用':'');
+  $('printCount').textContent='/ '+len+(r.count>1?' · 分段 '+(r.piece+1)+'/'+r.count:'');
+  $('printPrev').disabled=!index&&j.n===1&&!r.piece;
+  $('printNext').disabled=index===j.files.length-1&&r.through===len&&r.piece===r.count-1;
+  $('printTools').hidden=!j.pairable;
+  const candidate=f.rows.find(x=>x.page===j.n);
+  $('printDetail').textContent=r.note+(candidate?.kind==='review'?' · '+candidate.note:'');
+  $('printDetail').title=r.treatment;
+  for(const btn of $('printTools').children){
+   const m=btn.dataset.decision;
+   btn.disabled=m==='join'&&j.n>=len;
+   btn.setAttribute('aria-pressed',String(f.marks[j.n]===m));
+   if(m==='single')btn.textContent=r.through!==j.n?'本页单独排版':'保留单页';
+   if(m==='auto')btn.disabled=!f.marks[j.n]
+  }
+  selectView(j.view);printReady(j)
+ })().catch(e=>{if(valid())printWait(j,e.message,true)})
+}
+function nextPrint(step){
+ const j=printJob;if(!j?.ready||j.saving)return;
+ const {count,piece,through}=j.page;
+ if(step>0){
+  if(piece+1<count)return gotoPrint(j.index,j.n,piece+1);
+  if(through<printLength(printItem()))return gotoPrint(j.index,through+1);
+  if(j.index+1<j.files.length)gotoPrint(j.index+1,1)
+ }else{
+  if(piece>0)return gotoPrint(j.index,j.n,piece-1);
+  if(j.n>1)return gotoPrint(j.index,j.n-1,-1);
+  if(j.index>0)gotoPrint(j.index-1,printLength(j.files[j.index-1]),-1)
+ }
+}
+$('printPrev').onclick=()=>nextPrint(-1);$('printNext').onclick=()=>nextPrint(1);
+$('printPage').onchange=e=>gotoPrint(printJob.index,+e.target.value);
+$('printPage').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();e.target.blur()}};
+$('printChapter').onchange=e=>gotoPrint(+e.target.value,1);
+$('printBox').onkeydown=e=>{
+ if(!['INPUT','SELECT'].includes(e.target.tagName)&&['ArrowLeft','ArrowRight'].includes(e.key)){
+  e.preventDefault();e.stopPropagation();nextPrint(e.key==='ArrowLeft'?-1:1)
+ }
+};
+function rescan(j){
+ const round=++j.round,valid=()=>printValid(j)&&round===j.round;
+ j.done=false;j.error='';j.pairable=j.form.elements.mode.value!=='strip'&&j.form.elements.layout.value!=='split';
+ j.form.elements.pair.disabled=!j.pairable;
+ for(const f of j.files){f.rows=[];f.checked=0}
+ j.waiting=true;j.seq++;printWait(j,'正在检测相邻页和接缝…');drawIndex(j);
+ (async()=>{
+  for(const f of [printItem(),...j.files.filter(item=>item!==printItem())]){
+   const len=printLength(f);
+   if(!j.pairable||(j.form.elements.pair.value==='off'&&!Object.keys(f.marks).length))f.checked=len;
+   while(f.checked<len){
+    if(!valid())return;
+    const r=await printRequest(j,'scan',f,f.checked+1);
+    if(!valid())return;
+    if(!(r.next>f.checked+1))throw Error('拼页检测未完成，请重试。');
+    f.rows.push(...r.rows);f.checked=r.next-1;
+    if(j.waiting&&printItem().checked>=j.n)gotoPrint(j.index,j.n,j.piece);
+    drawIndex(j)
+   }
+   if(j.waiting&&printItem().checked>=j.n)gotoPrint(j.index,j.n,j.piece)
+  }
+  if(valid()){j.done=true;drawIndex(j)}
+ })().catch(e=>{if(valid()){j.error=e.message;j.seq++;printWait(j,e.message,true)}})
+}
+$('printRetry').onclick=()=>{if(printJob?.token)rescan(printJob)};
+$('printTools').onclick=e=>{
+ const j=printJob,m=e.target.dataset.decision;if(!m||!j?.ready||j.saving)return;
+ const {n}=j,f=printItem();
+ if(m==='auto')delete f.marks[n];
+ else{
+  if(m==='join'&&f.marks[n+1]){
+   if(!confirm('下一页已有手动标记，确定将它和本页拼在一起？'))return;
+   delete f.marks[n+1]
+  }
+  f.marks[n]=m
+ }
+ j.piece=0;j.view=m==='join'?'seam':'after';rescan(j)
+};
+$('resetPairs').onclick=()=>{
+ const j=printJob;if(!j||j.saving||!confirm('清除此批次的所有手动拼页标记？'))return;
+ j.files.forEach(f=>f.marks={});rescan(j)
+};
+function syncPrintForm(src,dest){
+ for(const control of src.elements){
+  if(!control.name)continue;
+  const target=dest.elements.namedItem(control.name);
+  if(control.type==='checkbox')target.checked=control.checked;else target.value=control.value
+ }
+}
+$('printOptions').onchange=e=>{
+ const j=printJob;if(!j||!j.token||j.saving)return;
+ if(['mode','pair','layout','edition'].includes(e.target.name))rescan(j);
+ else gotoPrint(j.index,j.n,j.piece)
+};
+$('printOptions').onsubmit=e=>e.preventDefault();
+async function openPrint(single){
+ if(printJob)return;
+ const plan=single?null:pendingCollection;
+ if(single&&!fileProof||!single&&!plan)return;
+ if(plan&&!$('collectionTitle').value.trim())return notify('请填写书名');
+ if(plan?.send&&$('autoArchive').checked&&!$('archiveName').value.trim())return notify('请填写收藏夹名称');
+ const files=single?[fileProof]:plan.list,form=$('printOptions'),source=single?$('options'):makeForm;
+ form.replaceChildren(...Array.from(source.children).map(x=>x.cloneNode(true)));syncPrintForm(source,form);
+ const j={files,form,source,single,send:!!plan?.send,recipient:plan?.recipient,private:!!files[0].b.private,index:0,n:1,piece:0,view:'after',seq:0,round:0,total:files.reduce((s,f)=>s+printLength(f),0)};
+ printJob=j;
+ $('printChapter').replaceChildren(...files.map((f,i)=>new Option(numberLabel(i)+'　'+f.label,i)));
+ $('printChapter').disabled=files.length===1;$('printPage').value=1;$('printPage').max=printLength(files[0]);
+ $('printCount').textContent='/ '+printLength(files[0]);$('scanMeter').max=j.total;
+ $('printConfirm').textContent=j.send?'确认制作并发送':'确认并制作全部';
+ $('printSide').scrollTop=0;
+ modal('printBox');printWait(j,'准备检测…');
+ try{
+  const {token}=await api('preview/open',{});
+  if(!printValid(j)){await api('preview/close',{previewToken:token});return}
+  j.token=token;rescan(j)
+ }catch(e){if(printValid(j)){printWait(j,e.message,true);$('printRetry').hidden=true}}
+}
+$('printBox').oncancel=e=>{if(printJob?.saving)e.preventDefault()};
+$('printBox').onclose=()=>{
+ const j=printJob;if(!j)return;
+ printJob=null;
+ if(j.token&&!j.committed)api('preview/close',{previewToken:j.token}).catch(()=>{});
+ $('printImages').replaceChildren();$('printChapter').replaceChildren();$('pairIndex').replaceChildren();$('printOptions').replaceChildren();
+ $('printStatus').textContent=$('scanSummary').textContent=$('printDetail').textContent='';
+ $('printPage').value='';$('printWaiting').textContent=''
+};
+$('printConfirm').onclick=async()=>{
+ const j=printJob;
+ if(!j||!j.ready||!j.done||j.saving||j.error)return;
+ j.saving=true;printReady(j);
+ $('printBack').disabled=$('exitPrint').disabled=true;
+ try{
+  syncPrintForm(j.form,j.source);
+  const ok=await (j.single?commitFile(j.token,j.pairable):commitCollection(j.token,j.pairable));
+  if(ok&&printValid(j)){j.committed=true;$('printBox').close()}
+ }catch(e){if(printValid(j))notify(e.message)}
+ finally{
+  $('printBack').disabled=$('exitPrint').disabled=false;j.saving=false;
+  if(printValid(j))printReady(j)
+ }
 };
 
 function closeHistory(){

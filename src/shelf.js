@@ -55,7 +55,7 @@ window.hidePrivate=hidePrivate;
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='nsfw'&&!$('importBox').open&&!$('locations').open)hidePrivate()});
 window.addEventListener('pagehide',()=>{clearCovers();conceal();$('grid').replaceChildren()});
 window.addEventListener('keydown',e=>{
- if(e.defaultPrevented||$('reader').open)return;
+ if(e.defaultPrevented||$('reader').open||$('printBox').open)return;
  if(e.key==='Escape'&&!$('recentPanel').hidden){closeHistory();$('recentBtn').focus();return}
  if(e.key==='Escape'&&!document.querySelector('dialog[open]')){if(workId)leaveWork();else if(mode==='nsfw')hidePrivate()}
  if($('details').open&&!['SELECT','INPUT'].includes(e.target.tagName)){
@@ -66,7 +66,7 @@ async function refresh(){
  const seq=++refreshId;
  let v=await api('books?mode='+mode);if(seq!==refreshId)return;
  const changed=JSON.stringify([v.books,v.locations,v.demos])!==JSON.stringify([books,roots,demos]);
- books=v.books;roots=v.locations;demos=v.demos;autoQueries=v.autoQueries||autoQueries;showLookupState(v.visionEnabled);
+ books=v.books;roots=v.locations;demos=v.demos;autoQueries=v.autoQueries||autoQueries;showLookupState(v.visionEnabled,v.visionProvider,v.visionBase);
  if(changed||(!workId&&!$('grid').children.length))draw();
  processImports();
  if(current){current=books.find(b=>b.id===current.id);if(!current)$('details').close();else if(changed)buildInfo()}
@@ -111,7 +111,7 @@ function beginImport(){
  clearCovers();
  $('pdfOptions').hidden=true;$('pdfMode').value='auto';$('pdfVolume').value='';$('importSeries').disabled=false;
  files=[];$('files').value='';$('importName').value='';$('importSeries').value=activeWork()?.name||'';$('single').hidden=true;
- $('pick').querySelector('b').textContent='选择或拖入漫画';$('importMode').value=mode;updateImportQuery();
+ $('pick').querySelector('b').textContent='选择或拖入漫画';$('importMode').value=mode;$('importSeries').setAttribute('list','workNames');updateImportQuery();
  showDest();modal('importBox')
 }
 function accept(list){
@@ -127,7 +127,7 @@ document.ondrop=e=>{e.preventDefault();document.body.classList.remove('drag');if
 $('importBox').oncancel=e=>{if(uploading)e.preventDefault()};
 $('submit').onclick=async()=>{
  if(uploading||!files.length)return;
- const requestRev=rev,d=new FormData(),target=$('importMode').value,online=$('importOnline').checked;
+ const requestRev=rev,d=new FormData(),target=$('importMode').value,online=$('importOnline').checked,policy=activeAI;
  for(const f of files)d.append('books',f);
  if(!$('pdfOptions').hidden){d.append('pdfMode',$('pdfMode').value);d.append('volume',$('pdfVolume').value)}
  if(($('pdfOptions').hidden||$('pdfMode').value!=='apart')&&activeWork()&&activeWork().books.length===1&&!activeWork().demo&&!activeWork().cover.series&&$('importSeries').value.trim()===activeWork().name&&target===mode)d.append('attach',activeWork().cover.id);
@@ -137,13 +137,13 @@ $('submit').onclick=async()=>{
  try{
   const r=await api('import',d);
   if(requestRev!==rev){await refresh();return}
-  if(r.ids.length){files=[];$('files').value='';$('importBox').close();$('search').value='';await refresh();draw();if(online&&requestRev===rev)enqueueImports(r.ids,target)}
+  if(r.ids.length){files=[];$('files').value='';$('importBox').close();$('search').value='';await refresh();draw();if(online&&requestRev===rev)enqueueImports(r.ids,target,policy)}
   const report='已导入 '+r.ids.length+' 个文件'+(r.paired?'，其中 '+r.paired+' 个已归入同一话的不同版本':'');
   if(requestRev!==rev)return;
   if(target==='nsfw'&&mode!=='nsfw')return notify(report+' · 秘密书架，未导入 '+r.failed.length+' 个文件');
   if(r.failed.length||r.notices?.length){$('reason').textContent=report+'。\n'+r.failed.concat(r.notices||[]).join('\n');modal('report')}
   else notify(report+' · '+(target==='nsfw'?'秘密书架':'普通书架'))
- }finally{uploading=false;$('submit').textContent='确认导入';controls.forEach(e=>e.disabled=false);showDest()}
+ }finally{uploading=false;importDisclosure();controls.forEach(e=>e.disabled=false);showDest()}
 };
 function editBook(b){
  clearCovers();
@@ -209,7 +209,7 @@ async function openBook(b){
   if(nonce!==detailNonce||mode!=='nsfw'){await api('lock',{[b.id]:t.token});return}
   tokens[b.id]=t.token
  }
- fileProof={b,start:1,end:b.pages,label:b.title,marks:{}};$('checkFile').textContent='拼页校对';
+ fileProof={b,start:1,end:b.pages,label:b.title,marks:{}};$('reviewFile').checked=false;
  current=b;$('detailTitle').textContent=b.title;
  $('range').max=b.pages;$('options').reset();$('page').onerror=()=>{if(current)notify('页面读取失败，请检查存储连接。')};
  $('stageCover').replaceChildren();
@@ -233,7 +233,7 @@ function buildInfo(){
  const b=current;
  $('buildDest').textContent=b.demo?'样书成品保存到本机样书目录。':'成品与原稿同目录 · '+label(loc(b));
  $('build').disabled=busy(b)||!loc(b).online;
- $('build').textContent=busy(b)?b.status:b.exports.length?'重新制作 EPUB':'制作 EPUB';
+ $('build').textContent=busy(b)?b.status:$('reviewFile').checked?'检测并预览':b.exports.length?'重新制作 EPUB':'制作 EPUB';
  $('progress').textContent=b.progress||'将保留高质量原版，超限时另生成压缩版或分册。';
  $('outputs').replaceChildren();
  for(let [i,f] of b.exports.entries()){
@@ -248,10 +248,13 @@ function buildInfo(){
   const controls=node('div','row exports');controls.append(rd);if(!b.sealed&&!f.sealed)controls.append(a);$('outputs').append(controls)
  }
 }
-$('build').onclick=async()=>{
- const b=current,d=Object.fromEntries(new FormData($('options')));d.quality=+d.quality;d.marks=fileProof?.marks;
+$('reviewFile').onchange=buildInfo;
+$('build').onclick=()=>$('reviewFile').checked?openPrint(true):commitFile();
+async function commitFile(previewToken='',pairable=false){
+ if(previewToken&&(printJob?.token!==previewToken||!$('printBox').open||current?.id!==fileProof?.b.id))return;
+ const b=current,d=Object.fromEntries(new FormData($('options')));d.quality=+d.quality;d.marks=previewToken&&pairable?fileProof?.marks:{};d.previewToken=previewToken;
  $('build').disabled=true;
- try{await api(link('build/'+b.id,b.id),d);await refresh()}finally{if(current)buildInfo()}
+ try{await api(link('build/'+b.id,b.id),d);await refresh();return true}finally{if(current)buildInfo()}
 };
 window.addEventListener('DOMContentLoaded',()=>setMode('sfw'));
 setInterval(()=>{if(!document.hidden&&books.some(b=>busy(b)||b.archives?.some(t=>["waiting","checking","login"].includes(t.state))))refresh()},1800);
