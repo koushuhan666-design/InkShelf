@@ -585,7 +585,7 @@ function aiSummary(){
  const provider=$('aiSource').value,local=provider==='local',ready=$('useVision').checked&&$('aiModel').value.trim();
  const url=aiBases[provider]||$('aiBase').value.trim().replace(/\/+$/,'');
  const saved=provider===savedAI.provider&&url===savedAI.base&&savedAI.keySaved;
- $('aiKey').placeholder=saved?'已存入钥匙串，留空沿用':'填写该服务的 API 密钥';
+ $('aiKey').placeholder=saved?'已存入系统凭据存储，留空沿用':'填写该服务的 API 密钥';
  $('aiNotice').textContent=managedLocal()?($('useVision').checked?'查不到书名时自动加载所选模型。已加载则直接复用。':'已选本机模型。勾选上方「启用」并保存后，查不到书名时才会自动加载。'):local&&lanAddress()?'局域网使用未加密 HTTP。请仅连接可信设备。识图时，普通书架会自动发第一页到 '+lanAddress()+'，秘密书架每次确认。':local?'查不到或联网失败时交给本机模型识别第一页。请使用可信且不向云端转发的模型。':'识图时，普通书架会自动上传第一页，秘密书架每次单独确认。接收方为 '+(url||'你填写的服务')+'，可能产生费用。';
  aiState($('useVision').checked&&!ready?'模型标识为空，保存后将跳过 AI。':ready?'已选择'+aiNames[provider]+'。联网有匹配时不会自动识图。':'仅联网查询。关闭开关或清空模型标识即可跳过 AI。')
 }
@@ -669,7 +669,7 @@ $('saveLookup').onclick=async()=>{
  if(cloud){
   data.base=aiBases[provider]||$('aiBase').value.trim();data.apiKey=$('aiKey').value.trim();data.forget=forget;
   if(!data.base&&(enabled||forget||data.apiKey))return aiState('请先填入服务的 HTTPS 基础地址。',true);
-  if(forget&&!confirm('从钥匙串删除 '+data.base+' 的 API 密钥并停用识图？'))return;
+  if(forget&&!confirm('从系统凭据存储删除 '+data.base+' 的 API 密钥并停用识图？'))return;
   if(enabled&&(!savedAI.enabled||provider!==savedAI.provider||data.base!==savedAI.base||model!==savedAI.model)&&
      !confirm('启用 '+data.base+' 的 '+model+'？\n联网查询无结果或失败时，普通书架会自动发送第一页。秘密书架每次发送前都要确认。服务商可能计费。'))return
  }
@@ -1200,7 +1200,7 @@ function mailFields(){
  const same=savedMail?.sender&&savedMail.provider===provider&&savedMail.sender===$('mailFrom').value.trim()
   &&(!custom||(savedMail.host===$('smtpHost').value.trim().toLowerCase()&&savedMail.port===+$('smtpPort').value&&savedMail.security===$('smtpSecurity').value));
  $('mailKey').placeholder=same?'留空沿用已保存的凭据':'请勿填写邮箱登录密码';
- $('mailNote').textContent=savedMail?.sender&&!same?'更换账号或服务器需重新填写凭据。保存后旧凭据仍在本机钥匙串中。':'凭据保存在 Mac 钥匙串。保存时不验证登录，也不发邮件。'
+ $('mailNote').textContent=savedMail?.sender&&!same?'更换账号或服务器需重新填写凭据。保存后旧凭据仍在本机系统凭据存储中。':'凭据保存在 系统凭据存储。保存时不验证登录，也不发邮件。'
 }
 $('mailProvider').onchange=()=>{$('mailKey').value='';mailFields()};
 $('smtpSecurity').onchange=()=>{$('smtpPort').value=$('smtpSecurity').value==='ssl'?465:587;$('mailKey').value='';mailFields()};

@@ -4,9 +4,13 @@ from email.message import EmailMessage
 from email.policy import SMTP
 from email.utils import make_msgid,formatdate
 from pathlib import Path
-from keyring.backends.macOS import Keyring
+import desktop
+if desktop.WINDOWS:
+    from win_store import Keyring
+else:
+    from keyring.backends.macOS import Keyring
 
-config=Path(os.environ.get('INKSHELF_COMMUNITY_HOME',Path.home()/'Library/Application Support/InkShelfCommunity'))/'kindle-mail.json'
+config=desktop.home()/'kindle-mail.json'
 service='InkShelfCommunity.QQ.SMTP'
 vault=Keyring()
 # Host, TLS port, security, allowed domains and conservative pre-encoding EPUB budget in MB.

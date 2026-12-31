@@ -4,8 +4,17 @@ const icons={gear:'M9.5 3 10 1.8h4L14.5 4l2 .9 2.1-1.1 2.6 2.8-1.1 2.1.8 1.9 2.1
 function icon(name){const i=node('i');i.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="'+(name==='more'?3.5:1.7)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[name]+'"/></svg>';return i}
 document.querySelectorAll('[data-icon]').forEach(i=>i.replaceWith(icon(i.dataset.icon)));
 let mode='sfw',byName=false,books=[],roots=[],demos=true,current=null,editing=null,files=[],chosenPath='',tokens={},rev=0,refreshId=0,timer,uploading=false,detailNonce=0;
-const native=(action,value='')=>{let bridge=window.webkit?.messageHandlers?.ink;if(!bridge)throw Error('请在墨架 App 内使用访达。');bridge.postMessage({action,value})};
-const active=()=>roots.find(r=>r.active),loc=b=>roots.find(r=>r.id===b.loc),label=r=>r.id==='local'?'本机书库':r.path.split('/').at(-2)||'外部存储',busy=b=>['制作中','排队中'].includes(b.status);
+const native=(action,value='')=>{if(window.chrome?.webview){window.chrome.webview.postMessage({action,value});return}
+ let bridge=window.webkit?.messageHandlers?.ink;if(!bridge)throw Error('请在墨架 App 内使用。');bridge.postMessage({action,value})};
+if(window.chrome?.webview){
+ document.addEventListener('keydown',e=>{
+  if(!e.ctrlKey||e.altKey||e.shiftKey)return;
+  if(e.key.toLowerCase()==='o'){e.preventDefault();native('direct')}
+  if(e.key===','){e.preventDefault();window.openPreferences()}
+  if(e.key.toLowerCase()==='r'){e.preventDefault();window.hidePrivate()}
+ });
+}
+const active=()=>roots.find(r=>r.active),loc=b=>roots.find(r=>r.id===b.loc),label=r=>r.id==='local'?'本机书库':r.path.split(/[\\/]/).at(-2)||'外部存储',busy=b=>['制作中','排队中'].includes(b.status);
 function size(n){return n>=1e9?(n/1e9).toFixed(1)+' GB':n>=1e6?(n/1e6).toFixed(1)+' MB':Math.ceil(n/1024)+' KB'}
 async function api(path,data){
  const r=await fetch(path,data===undefined?{cache:'no-store'}:{method:'POST',headers:{'X-Ink':'inkshelf',...(data instanceof FormData?{}:{'Content-Type':'application/json'})},body:data instanceof FormData?data:JSON.stringify(data)});
@@ -291,7 +300,7 @@ function buildInfo(){
  $('outputs').replaceChildren();
  for(let [i,f] of b.exports.entries()){
   if(!f.available)continue;
-  let a=node('button','','访达显示 · '+size(f.size)+' · '+f.name);
+  let a=node('button','','打开所在位置 · '+size(f.size)+' · '+f.name);
   a.title=f.name;a.onclick=async()=>{const x=await api(link('output/'+b.id+'/'+i,b.id));if(current?.id===b.id)native('reveal',x.path)};
   const rd=node('button','','阅读 EPUB');rd.onclick=async()=>{
    if(!current)return;

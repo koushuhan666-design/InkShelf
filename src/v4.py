@@ -1,5 +1,5 @@
-"""OpenComic Descreen V4 Preview, official macOS Upscayl inference and local cache."""
-import hashlib,subprocess,tempfile,threading
+"""OpenComic Descreen V4 Preview, official Upscayl inference and local cache."""
+import desktop,hashlib,subprocess,tempfile,threading
 policy=threading.local()
 from pathlib import Path
 from functools import lru_cache
@@ -24,17 +24,19 @@ def run(a,t,log,keep=False):
     key=hashlib.sha256(digest+str(a.shape).encode()+a.tobytes()).hexdigest()
     path=folder/(key+'.png')
     if path.exists():
-        v=cv.imread(str(path),cv.IMREAD_GRAYSCALE)
+        v=desktop.load_gray(path)
         if v is not None and v.shape==a.shape:
             log('V4 '+t+' · 复用去网纹缓存');return v
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         src=Path(tmp)/'input.png';dest=Path(tmp)/'out.png'
-        if not cv.imwrite(str(src),cv.cvtColor(a,cv.COLOR_GRAY2BGR)):raise IOError('无法写入去纹输入')
-        command=[str(tools/'upscayl'),'-m',str(tools/'models'),'-n',name,'-z','1','-s','1','-A','16','-t','1024','-p','-i',str(src),'-o',str(dest)]
-        if keep:command=['/opt/homebrew/bin/node',str(tools/'run.mjs'),str(src),str(dest),t]
-        r=subprocess.run(command,capture_output=True,text=True,timeout=600)
-        if r.returncode or not dest.exists():raise RuntimeError('OpenComic V4 失败 '+str(r.returncode)+' '+(r.stdout+r.stderr)[-350:])
-        v=cv.imread(str(dest),cv.IMREAD_GRAYSCALE)
+        desktop.save_png(src,a)
+        if keep and not desktop.WINDOWS:
+            r=desktop.command(['/opt/homebrew/bin/node',str(tools/'run.mjs'),str(src),str(dest),t],
+                              capture_output=True,text=True,timeout=600)
+            if r.returncode or not dest.exists():raise RuntimeError('OpenComic V4 处理失败')
+        else:
+            desktop.upscayl(tools,tools/'models',name,1,1024,src,dest,600)
+        v=desktop.load_gray(dest)
         if v is None or v.shape!=a.shape:raise ValueError('V4 输出尺寸异常')
         dest.replace(path)
         log('OpenComic V4 Preview · '+t+' · 去纹完成')
@@ -68,7 +70,13 @@ def suppress_screen(a):
     return np.clip(np.rint(y),0,255).astype(np.uint8)
 
 def prepare_scan(a,style,log,model_name=None):
-    filtered=run(a,model_name or ('fast' if style=='periodic' else 'balanced'),log,keep=style=='natural')
+    try:
+        filtered=run(a,model_name or ('fast' if style=='periodic' else 'balanced'),log,keep=style=='natural')
+    except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError):
+        if not desktop.WINDOWS:raise
+        import refine
+        log('OpenComic 不可用，已改用 CPU 去网纹')
+        filtered=refine.descreen(a)
     if style=='periodic':
         import periodic
         stats={}

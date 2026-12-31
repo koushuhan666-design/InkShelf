@@ -1,4 +1,4 @@
-import vault
+import vault,desktop
 """Local catalogue metadata and per-page GPU rendering."""
 import io, re, zipfile, os, threading, tempfile, subprocess, html
 from pathlib import Path
@@ -121,9 +121,11 @@ def upscale(src,stamp,n,method,scratch=None):
             y=anime4k.run(clean)
         else:
             tools=ROOT/'opencomic'
-            if not cv.imwrite(str(path/'in.png'),cv.cvtColor(clean,cv.COLOR_GRAY2BGR)):raise IOError()
-            subprocess.run([str(tools/'upscayl'),'-m',str(tools/'models/upscale/models'),'-n','opencomic-ai-upscale-2x-'+method+'-v3','-z','2','-s','2','-A','16','-t','512','-p','-i',str(path/'in.png'),'-o',str(path/'out.png')],check=True,capture_output=True,timeout=60)
-            y=cv.imread(str(path/'out.png'),cv.IMREAD_GRAYSCALE)
+            desktop.save_png(path/'in.png',clean)
+            desktop.upscayl(tools,tools/'models/upscale/models',
+                'opencomic-ai-upscale-2x-'+method+'-v3',2,512,path/'in.png',path/'out.png',120)
+            y=desktop.load_gray(path/'out.png')
+            if y is None:raise ValueError('OpenComic 未生成有效页面，请切换到 Anime4K。')
         # Mix a little of the cleaned input back in to limit ringing. Keep page colour.
         y=cv.addWeighted(y,.69,cv.resize(clean,None,fx=2,fy=2,interpolation=cv.INTER_CUBIC),.31,0)
         chroma=cv.resize(a[:,:,1:],(im.width*2,im.height*2),interpolation=cv.INTER_CUBIC)

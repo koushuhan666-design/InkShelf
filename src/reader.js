@@ -288,7 +288,7 @@ async function enhanceVisible(){
    img.dataset.page=n;img.dataset.sr=method;img.alt=im.alt;img.style.cssText=im.style.cssText;
    im.replaceWith(img);$('srState').textContent='第 '+n+' 页 · '+({hit:'复用已保存超分',memory:'仅本次使用，保存失败',saved:'已超分并保存'}[response.headers.get('X-Ink-Cache')]||'已增强')+' · '+img.naturalWidth+' × '+img.naturalHeight
   }finally{URL.revokeObjectURL(uri)}
- }catch{if(job===srRun)$('srState').textContent='超分不可用，已保留原图'}
+ }catch{if(job===srRun)$('srState').textContent=window.chrome?.webview&&method!=='anime'?'显卡超分不可用，已保留原图。可切换至 Anime4K。':'超分不可用，已保留原图'}
  finally{runningSR=false;queueSR()}
 }
 function movePage(step){
@@ -511,7 +511,7 @@ async function pollSR(){
  if(srTask?.active)srTimerId=setTimeout(pollSR,1300)
 }
 $('srClear').onclick=async()=>{
- if(!confirm('清理这台 Mac 上所有书架和本地文件的超分缓存？原稿、成品和阅读进度会保留。'))return;
+ if(!confirm('清理本机 上所有书架和本地文件的超分缓存？原稿、成品和阅读进度会保留。'))return;
  await api('sr-clear',{});$('srBar').hidden=$('srReadBar').hidden=true;await locations()
 };
 

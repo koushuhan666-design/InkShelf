@@ -16,7 +16,11 @@
 | 为电子墨水屏排版 | 勾选章节，选择「制作 EPUB」，检查跨页接缝和左右顺序 |
 | 让共享盘上的文件保持私密 | 在导入窗口选择「秘密书架」，核对存储位置和导入按钮 |
 
-## 构建与试读
+## Windows x64 预览版
+
+参阅 [Windows 安装、迁移和构建说明](windows/README.md)。系统支持范围为 Windows 10 22H2 和 Windows 11 x64，仍待 Windows 实机验收。以下构建步骤用于 macOS。
+
+## Mac 构建与试读
 
 需要 Xcode 命令行工具、Apple 芯片原生终端和默认安装在 `/opt/homebrew` 的 [Homebrew](https://brew.sh/)。如果还没有命令行工具，先运行 `xcode-select --install`，等安装结束再继续。
 

@@ -16,6 +16,10 @@ def permitted(name):
         return True
     if path.parts[0] in {'docs','.github'}:
         return path.suffix=='.md'
+    if path.parts[0]=='windows':
+        return len(path.parts)==2 and path.name in {
+            'InkShelf.cs','KeyWindow.cs','Setup.cs','app.manifest','InkShelf.exe.config',
+            'build.py','selfcheck.py','wheels.json','README.md'}
     if path.parts[0] in {'tests','scripts'}:
         return name=='scripts/models.json' or path.suffix in {'.sh','.swift','.py'}
     if path.parts[0]=='src':

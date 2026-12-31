@@ -50,7 +50,7 @@
 <h3 id="srTitle"></h3><p id="srTarget"></p>
 <label>本机模型<select id="srModel"><option value="anime">Anime4K 2×</option><option value="fast">OpenComic 2× · 快速</option><option value="balanced">OpenComic 2× · 均衡</option></select></label>
 <div id="srCheckBlock"><b id="srSummary" role="status"></b><small id="srSpace"></small></div>
-<p>先去网纹、保护线条，再超分。结果加密保存在这台 Mac，可边读边处理，退出墨架会暂停，已完成的页会保留。<span id="srDescription"></span></p>
+<p>先去网纹、保护线条，再超分。结果加密保存在本机，可边读边处理，退出墨架会暂停，已完成的页会保留。<span id="srDescription"></span></p>
 <div class="row bottom"><button class="exit">取消</button><button class="primary spacer" id="srSave" disabled>开始超分</button></div>
 </dialog>
 <dialog id="directBox"  aria-labelledby="directHeading">
@@ -84,10 +84,10 @@
 <div class="row"><h2 id="prefTitle">设置</h2><button class="exit spacer" aria-label="关闭设置">×</button></div>
 <section class="keyBlock">
 <h3 class="row"><i data-icon="shield"></i>隐私与加密</h3>
-<p>墨架会为你生成独立的书库密钥，保存在这台 Mac 的钥匙串中。</p>
+<p>墨架会为你生成独立的书库密钥，保存在本机的系统凭据存储中。</p>
 <div class="keyPreview row"><div><b>书库密钥</b><span aria-label="密钥已隐藏">••••  ••••  ••••  ••••</span></div>
 <button class="primary spacer" id="viewLibraryKey"><i data-icon="eye"></i>查看密钥</button></div>
-<p>通过 Mac 身份验证后显示 30 秒。请勿分享密钥。换机前请同时保留原钥匙串、加密索引和书库文件。</p>
+<p>通过系统身份验证后显示 30 秒。请勿分享密钥。换机前请同时保留系统凭据、加密索引和书库文件。</p>
 </section>
 <button class="prefRow" id="openWorkflow"><i data-icon="gear"></i><span><b>阅读、超分与制作</b><small>阅读版本、翻页方式、提前超分和拼页核对</small></span><i class="spacer" aria-hidden="true">›</i></button>
 <button class="prefRow" id="openLookup"><i data-icon="search"></i><span><b>资料检索</b><small id="lookupSummary">优先联网查询 · AI 可选</small></span><i aria-hidden="true">›</i></button>
@@ -114,7 +114,7 @@
 <label class="row"><input type="checkbox" id="autoNsfw">秘密书架 · 导入后联网查询</label>
 <p>开启后，对应书架的新书名或编号会提交给 Bangumi，包括秘密书架的文字。候选资料需核对后保存。</p>
 <div class="row visionHead"><h3>AI 识别书名</h3><button class="text" id="aiExplain" aria-label="如何接入识图服务" aria-expanded="false" aria-controls="aiGuide">?</button><label class="row spacer"><input type="checkbox" id="useVision" role="switch">启用</label></div>
-<p id="aiGuide" hidden>本机 LM Studio 使用 127.0.0.1 和端口 1234。进入设置时自动列出硬盘上已安装的视觉模型，不需要先加载。新下载模型后点「刷新列表」。选择一个模型，勾选「启用」并保存。识图时，墨架按需启动本机服务并加载选定模型。已加载的模型直接复用。局域网服务需要点「刷新列表」才会查询模型。其他端口和局域网服务的模型由服务端管理。<br><br>云端模式需要自己的 API 密钥。选择 OpenAI 或 DeepSeek 后核对模型标识。其他服务填写兼容 OpenAI 的 HTTPS 基础地址和支持图片输入的模型。墨架自动追加 /chat/completions，通过 Bearer 传递密钥。密钥按服务和地址分开保存在 Mac 钥匙串。切换服务不会删除旧密钥。</p>
+<p id="aiGuide" hidden>本机 LM Studio 使用 127.0.0.1 和端口 1234。进入设置时自动列出硬盘上已安装的视觉模型，不需要先加载。新下载模型后点「刷新列表」。选择一个模型，勾选「启用」并保存。识图时，墨架按需启动本机服务并加载选定模型。已加载的模型直接复用。局域网服务需要点「刷新列表」才会查询模型。其他端口和局域网服务的模型由服务端管理。<br><br>云端模式需要自己的 API 密钥。选择 OpenAI 或 DeepSeek 后核对模型标识。其他服务填写兼容 OpenAI 的 HTTPS 基础地址和支持图片输入的模型。墨架自动追加 /chat/completions，通过 Bearer 传递密钥。密钥按服务和地址分开保存在 系统凭据存储。切换服务不会删除旧密钥。</p>
 <div class="visionConfig">
 <label for="aiSource">识图服务</label>
 <select id="aiSource"><option value="local">本地模型 · 本机或局域网</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="custom">第三方 API · OpenAI 兼容</option></select>
@@ -165,7 +165,7 @@
 <input type="password" id="mailKey" autocomplete="off" placeholder="请勿填写邮箱登录密码" maxlength="256" spellcheck="false"></div>
 <div class="mailField"><div class="row"><label for="mailTo">Kindle 收件地址</label><button type="button" class="mailHelp" data-topic="kindle" aria-label="如何找到 Kindle 地址并批准发件人" title="如何找到地址并批准发件人？">?</button></div>
 <input id="mailTo" type="email" autocomplete="off" placeholder="亚马逊个人文档地址 @kindle.com" maxlength="180" spellcheck="false"></div>
-<p id="mailNote">凭据保存在 Mac 钥匙串。保存时不验证登录，也不发邮件。</p>
+<p id="mailNote">凭据保存在 系统凭据存储。保存时不验证登录，也不发邮件。</p>
 <div class="row bottom"><button id="mailClear" class="text danger">清除配置</button><button class="primary spacer" id="mailSave">保存设置</button></div>
 </dialog>
 <dialog id="mailGuide" aria-labelledby="guideTitle">
@@ -177,10 +177,10 @@
 <dialog id="locations">
 <div class="row"><h2>存储位置</h2><button id="mailSetup" class="text spacer">发送设置</button><button class="exit" aria-label="关闭">×</button></div>
 <p>新导入的原稿、封面和 EPUB 存到所选目录。旧书保留在原位置，目录离线时暂停读写。</p>
-<div id="roots"></div><p>「秘密书架」中的原稿、封面和 EPUB 加密存放，密钥保存在这台 Mac 的钥匙串。发送后邮箱及 Kindle 会保留普通副本。</p>
+<div id="roots"></div><p>「秘密书架」中的原稿、封面和 EPUB 加密存放，密钥保存在本机的系统凭据存储。发送后邮箱及 Kindle 会保留普通副本。</p>
 <button id="choose" class="outline"><i data-icon="folder"></i>用访达选择文件夹…</button>
 <p>支持本机、移动硬盘、已挂载的 NAS 和网盘同步文件夹。请确保目录可写，并将文件设为离线可用。选中后会创建「墨架书库」子目录。</p>
-<div id="pickConfirm" hidden><b id="path"></b><p>普通漫画可被共享盘用户读取。「秘密书架」中的原稿、封面和成品加密保存，密钥仅保存在这台 Mac。</p>
+<div id="pickConfirm" hidden><b id="path"></b><p>普通漫画可被共享盘用户读取。「秘密书架」中的原稿、封面和成品加密保存，密钥仅保存在本机。</p>
 <div class="row"><button id="cancelPick">取消</button><button class="primary" id="confirmPick">确认使用此位置</button></div></div>
 <div class="row cache"><div><b id="srSize"></b><p>提前超分和实时超分的页面，清理后需要重新处理。</p></div><button id="srClear" class="spacer">清理超分</button></div>
 <div class="row cache"><div><b id="cacheSize"></b><p>索引和临时缓存保存在本机。清理缓存会保留书籍与成品。</p></div><button id="clean" class="spacer">清理缓存</button></div>

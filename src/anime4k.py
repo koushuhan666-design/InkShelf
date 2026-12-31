@@ -7,10 +7,14 @@ from pathlib import Path
 from functools import lru_cache
 import numpy as np
 import cv2 as cv
-import mlx.core as mx
+import sys
+if sys.platform == 'darwin':
+    import mlx.core as mx
+else:
+    mx=None
 
 @lru_cache(maxsize=1)
-def weights():
+def cpu_weights():
     blocks=Path(__file__).with_name('Anime4K_Upscale_CNN_x2_VL.glsl').read_text().split('//!DESC ')[1:-1]
     assert len(blocks)==17
     layers=[]
@@ -29,8 +33,31 @@ def weights():
                 y=int(float(dy or 0))+k//2
                 kernel[j*4:j*4+4,y,x,i:i+4]=np.fromstring(values,sep=',').reshape(4,4).T
             bias[j*4:j*4+4]=np.fromstring(re.search(r'result \+= vec4\(([^)]+)\);',block)[1],sep=',')
-        layers.append((mx.array(kernel),mx.array(bias)))
+        layers.append((kernel,bias))
     return layers
+
+@lru_cache(maxsize=1)
+def weights():
+    return [(mx.array(k),mx.array(b)) for k,b in cpu_weights()]
+
+def cpu_residual(tile):
+    # Same shader coefficients, edge padding, split activations and pixel shuffle.
+    h,w=tile.shape
+    x=np.repeat((tile.astype(np.float32)/255)[:,:,None],4,axis=2)
+    features=[]
+    layers=cpu_weights()
+    for kernel,b in layers[:-1]:
+        pad=np.pad(x,((1,1),(1,1),(0,0)),mode='edge')
+        y=np.broadcast_to(b,(h,w,len(b))).copy()
+        for i in range(3):
+            for j in range(3):
+                y += pad[i:i+h,j:j+w] @ kernel[:,i,j].T
+        x=np.maximum(np.concatenate([y,-y],axis=2),0)
+        features.append(x)
+    kernel,b=layers[-1]
+    z=np.concatenate(features,axis=2) @ kernel[:,0,0].T+b
+    y=z.reshape(h,w,3,2,2).transpose(0,3,1,4,2).reshape(h*2,w*2,3)
+    return y @ np.array([.299,.587,.114],np.float32)
 
 def residual(tile):
     h,w=tile.shape
@@ -47,13 +74,14 @@ def residual(tile):
     return np.array(y @ mx.array([.299,.587,.114]))
 
 def run(src):
-    if not mx.metal.is_available():raise RuntimeError('Anime4K 需要 Apple Metal')
+    infer=residual if mx is not None and mx.metal.is_available() else cpu_residual
+    step=384 if infer is residual else 160
     h,w=src.shape
     result=cv.resize(src.astype(np.float32),(2*w,2*h),interpolation=cv.INTER_LINEAR)
-    for y in range(0,h,384):
-        for x in range(0,w,384):
+    for y in range(0,h,step):
+        for x in range(0,w,step):
             t,l=max(0,y-8),max(0,x-8)
-            end,right=min(h,y+384),min(w,x+384)
-            d=residual(src[t:end+8,l:right+8])
+            end,right=min(h,y+step),min(w,x+step)
+            d=infer(src[t:end+8,l:right+8])
             result[2*y:2*end,2*x:2*right]+=255*d[2*(y-t):2*(end-t),2*(x-l):2*(right-l)]
     return np.rint(np.clip(result,0,255)).astype(np.uint8)

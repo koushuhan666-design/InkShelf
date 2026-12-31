@@ -10,6 +10,6 @@
 | PyMuPDF | [PDF 与 EPUB 渲染](https://github.com/pymupdf/PyMuPDF) | Artifex Software，采用其 AGPL v3 选项 |
 | EPUBCheck | [EPUB 校验](https://github.com/w3c/epubcheck) | BSD-3-Clause。Java 运行时由 jdk4py 在构建时安装，适用其随附的许可和例外条款 |
 
-[Python 直接依赖](requirements.txt) 和 [完整锁文件](requirements.lock) 覆盖 Flask、Waitress、Pillow、OpenCV、NumPy、MLX、cryptography、keyring、Requests、Playwright、epubcheck、jdk4py 和 PyMuPDF 的运行环境。[Node 锁文件](src/opencomic/package-lock.json) 记录 sharp、oslllo-potrace 及传递依赖。源码仓库不分发这些包、模型或编译后的应用。再次分发二进制前，请单独核对各上游组件的许可、署名、源代码和再分发要求。
+[Python 直接依赖](requirements.txt) 和 [完整锁文件](requirements.lock) 覆盖 Flask、Waitress、Pillow、OpenCV、NumPy、MLX、cryptography、keyring、Requests、Playwright、epubcheck、jdk4py 和 PyMuPDF 的运行环境。[Node 锁文件](src/opencomic/package-lock.json) 记录 sharp、oslllo-potrace 及传递依赖。[Windows 预览版](windows/README.md) 的运行时和引擎按 [独立清单](windows/wheels.json) 与构建脚本获取。源码仓库不分发这些包、模型或编译后的应用。再次分发二进制前，请单独核对各上游组件的许可、署名、源代码和再分发要求。
 
 样书由本仓库的绘制脚本生成。系统字体、Microsoft Edge 和本地视觉模型均由使用者自行提供。Kindle、Amazon、QQ、Bangumi、Apple 和其他第三方名称归相应权利人所有。项目未获这些服务赞助或背书。

@@ -24,6 +24,10 @@ catalog=[
 ('moon','月光航线','夜行记',1,'A   VOYAGE   BY   MOONLIGHT','#3a365b','#eeb597','#a07c9b','#65587b','#191e34'),
 ('eve','落日观测所','岛屿手记',1,'SUNSET   OBSERVATORY','#eba677','#fae9b7','#cc7551','#904039','#46293a')]
 def font(sz,face='Songti.ttc'):
+    if sys.platform=='win32':
+        for f in ['msyh.ttc','simsun.ttc','Deng.ttf','arial.ttf']:
+            try:return ImageFont.truetype(f,sz)
+            except OSError:continue
     for f in ['/System/Library/Fonts/Supplemental/'+face,'/System/Library/Fonts/PingFang.ttc','/System/Library/Fonts/STHeiti Light.ttc']:
         try:return ImageFont.truetype(f,sz)
         except OSError:continue

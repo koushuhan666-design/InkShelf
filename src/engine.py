@@ -1,4 +1,4 @@
-import vault
+import vault,desktop
 import hashlib,threading
 render_lock=threading.Lock()
 import refine
@@ -304,7 +304,7 @@ def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,
                 variants=[(edition,Image.fromarray(output),label)]
             elif clean:
                 up,plain,deep=refine.super_stages(piece,w,h)
-                if i==1:log(f'Anime4K VL ×2 · MLX Metal · 输入 {piece.shape[1]} × {piece.shape[0]} · 后处理 {up.shape[1]} × {up.shape[0]}')
+                if i==1:log(f'Anime4K VL ×2 · 输入 {piece.shape[1]} × {piece.shape[0]} · 后处理 {up.shape[1]} × {up.shape[0]}')
                 info['note']+=' · Anime4K VL ×2'
                 variants=((k,Image.fromarray(refine.canvas(a,w,h,fill)),desc) for k,a,desc in [
                     ('C',up,'神经网络超分'),('B',plain,'去网纹'),('A',deep,'去网纹 + 线条加深')] if k==edition)
@@ -334,7 +334,7 @@ def publish(out,pages,key,title,rtl,with_pdf=False):
         card=Image.new('L',(W,H),250)
         draw=ImageDraw.Draw(card)
         def heading(y,text,size):
-            font=ImageFont.truetype('/System/Library/Fonts/STHeiti Medium.ttc',size)
+            font=desktop.font(size)
             draw.text((W//2,y),text,fill=12,font=font,anchor='mm')
         heading(280,'INKSHELF    /    PW 6',43)
         v4name=pages[0].get('v4name')
@@ -384,6 +384,6 @@ def publish(out,pages,key,title,rtl,with_pdf=False):
 def validate(path):
     import jdk4py,epubcheck
     jar=Path(epubcheck.__file__).parent/'epubcheck.jar'
-    r=subprocess.run([str(jdk4py.JAVA_HOME/'bin/java'),'-jar',str(jar),str(path)],capture_output=True,text=True,timeout=600)
+    r=desktop.command([str(jdk4py.JAVA_HOME/('bin/java.exe' if desktop.WINDOWS else 'bin/java')),'-jar',str(jar),str(path)],capture_output=True,text=True,timeout=600)
     if r.returncode:raise ValueError((r.stderr+r.stdout)[:700])
     return r.stdout[-220:]

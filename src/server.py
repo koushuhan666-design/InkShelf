@@ -7,10 +7,10 @@ sys.path[:0]=[str(ROOT),str(ROOT/'packages')]
 from flask import Flask, request, send_file, abort, jsonify
 from PIL import Image, ImageFilter, ImageOps
 from waitress import create_server
-import vault,fcntl,sr_store
+import vault,desktop,sr_store
 import engine, epub_limit, v4, reader, enrich, kindle_mail
 os.umask(0o077)
-HOME=Path(os.environ.get('INKSHELF_COMMUNITY_HOME',Path.home()/'Library/Application Support/InkShelfCommunity'))
+HOME=desktop.home()
 HOME.mkdir(exist_ok=True,parents=True)
 
 v4.cache=HOME/'cache-v4'
@@ -80,7 +80,7 @@ def save_root(path):
         if p==Path(loc['path']) or p/'墨架书库'==Path(loc['path']):
             base(loc);return loc['id']
         if p.is_relative_to(loc['path']):raise Problem('请不要在书库内部新建书库。')
-    if p.is_relative_to(ROOT.parent.parent):raise Problem('请选择应用外的文件夹。')
+    if p.is_relative_to(ROOT.parent if desktop.WINDOWS else ROOT.parent.parent):raise Problem('请选择应用外的文件夹。')
     lib=p/'墨架书库'
     if lib.exists():raise Problem('此处已有同名目录，请另外选择空位置，避免覆盖。')
     identifier=uid()
@@ -132,11 +132,14 @@ def protect_collections(member):
         sql('update books set exports=? where id=?',json.dumps(records),owner['id'])
 
 
-def init(secret=None):
+def init(secret=None, *, native_windows=False):
     global index,instance,sessionpath
-    if secret is None:raise RuntimeError('需要由墨架启动')
+    if secret is None and not native_windows:raise RuntimeError('需要由墨架启动')
     instance=(HOME/'.running').open('a+b')
-    fcntl.flock(instance,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    desktop.lock(instance)
+    if native_windows:
+        import win_store
+        secret=win_store.library_key(HOME)
     vault.setup(secret)
     sr_store.init(HOME)
     index=vault.Index(HOME)
@@ -367,7 +370,7 @@ def credential(conf):
 
 def vision_secret(conf):
     try:return kindle_mail.vault.get_password(*credential(conf))
-    except Exception:raise Problem('无法从钥匙串读取 API 密钥。')
+    except Exception:raise Problem('无法从系统凭据存储读取 API 密钥。')
 
 @route('vision-settings')
 def vision_settings():
@@ -404,7 +407,7 @@ def vision_save():
                 elif data['enabled']:
                     data['keySaved']=bool(vision_secret(data))
                 elif same:data['keySaved']=True
-            except Exception:raise Problem('请允许墨架访问 macOS 钥匙串，再次保存。')
+            except Exception:raise Problem('请允许墨架访问系统凭据存储，再次保存。')
             if data['enabled'] and not data['keySaved']:raise Problem('请填写该服务的 API 密钥。')
         with tempfile.NamedTemporaryFile('w',dir=HOME,delete=False) as f:
             json.dump(data,f)
@@ -900,6 +903,12 @@ def run_sr(pages,method):
                 _,state=sr_page(store,n,method,True)
                 if state=='hit':hits+=1
                 if state=='large':large+=1
+            except RuntimeError:
+                if desktop.WINDOWS and method!='anime':
+                    failed+=1
+                    reason='显卡超分未完成，请检查 Vulkan 驱动和运行库，或切换至 Anime4K'
+                    break
+                failed+=1
             except BufferError:
                 reason='本机空间不足，请清理空间后重试';break
             except OSError:
@@ -1260,7 +1269,7 @@ def mail_update():
                 kindle_mail.save(data['sender'].strip(),data['recipient'].strip(),data['secret'].strip(),
                     **{k:data[k] for k in ('provider','host','port','security') if k in data})
         except ValueError as e:raise Problem(str(e) if type(e) is ValueError else '请检查邮箱配置。')
-        except Exception:raise Problem('未能更新设置，请检查本机钥匙串和目录权限。')
+        except Exception:raise Problem('未能更新设置，请检查本机系统凭据存储和目录权限。')
     return dict(ok=True)
 
 @route('recipient')
@@ -1437,6 +1446,7 @@ def direct_plan(d):
         parts=direct_groups(src,account['limit']*1000000,item['ranges'])
         stem=Path(name).stem if name else b['title']
         stem=re.sub(r'[^\w\- ·]','_',stem)[:68].strip() or '墨架'
+        if desktop.WINDOWS and re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]',stem,re.I):stem='_'+stem
         plans.append(dict(**item,count=len(parts) or 1,repack=bool(parts),stem=stem,digest=digest,private=bool(b['private'])))
     return dict(**account,plans=plans,count=sum(p['count'] for p in plans),split=any(p['count']>1 for p in plans),
                 partial=any(p['ranges'] for p in plans),chapters=d.get('chapters',[]))
@@ -1545,7 +1555,7 @@ def make_collection(items,opts,target,title,mail,reuse=None):
                 for n,f in enumerate(send,1):
                     progress(f'发送第 {n}/{len(send)} 册 · 已提交 {n-1} 册')
                     try:receipt=kindle_mail.deliver(f,lambda msg:None,mail)
-                    except Exception:receipt='无法确认提交结果，请检查钥匙串与已发送邮件'
+                    except Exception:receipt='无法确认提交结果，请检查系统凭据存储与已发送邮件'
                     if not receipt.startswith('发件服务器已接受邮件'):
                         job_state(ids,'发送未完成',f'成品已保存 · 已提交 {n-1}/{len(send)} 册 · '+receipt)
                         return
@@ -1604,7 +1614,11 @@ def collection():
 @route('busy')
 def busy():return dict(busy=bool(sql("select 1 from books where status in ('制作中','排队中')")))
 if __name__=='__main__':
-    init(sys.stdin.buffer.read(32))
+    if desktop.WINDOWS:
+        sys.stdout.reconfigure(encoding='utf-8')
+        init(native_windows=True)
+    else:
+        init(sys.stdin.buffer.read(32))
     server=create_server(app,host='127.0.0.1',port=0,threads=6,max_request_body_size=4*1024**3)
     port=int(server.effective_port)
     print(f'http://127.0.0.1:{port}/{key}/',flush=True)
@@ -1613,5 +1627,12 @@ if __name__=='__main__':
         while True:
             time.sleep(3)
             if os.getppid()!=parent:os._exit(0)
-    threading.Thread(target=watch,daemon=True).start()
+    if desktop.WINDOWS:
+        # The parent owns this pipe. On Windows getppid() does not change on exit.
+        def on_close():
+            sys.stdin.buffer.read(1)
+            os._exit(0)
+        threading.Thread(target=on_close,daemon=True).start()
+    else:
+        threading.Thread(target=watch,daemon=True).start()
     server.run()

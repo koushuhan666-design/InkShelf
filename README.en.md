@@ -6,7 +6,9 @@
 
 A local manga library and EPUB maker for Apple silicon Macs. Open a CBZ, ZIP, PDF or EPUB directly, or group volumes under one cover. Pick individual chapters for an illustrated EPUB with a table of contents. The app interface is in Simplified Chinese.
 
-## Build and run
+[Windows x64 preview](windows/README.md) uses WebView2 with a local Windows backend. The installer is cross-compiled and awaits on-device verification.
+
+## Build and run on macOS
 
 Use macOS 15 or later, an arm64 terminal, Xcode Command Line Tools and [Homebrew](https://brew.sh/) in its default Apple silicon location. Install the tools with `xcode-select --install` if needed. Run these commands from the source directory.
 

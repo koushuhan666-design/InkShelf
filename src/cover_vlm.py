@@ -1,12 +1,12 @@
 """Optional title recognition with a user-selected vision model."""
 import base64,io,json,os,re,subprocess,threading,unicodedata,secrets
 from pathlib import Path
-import requests
+import requests,desktop
 from PIL import ImageOps
 from title_language import simplify,chinese_title
 
 JOB_PREFIX='inkshelf-vision-job-'
-LMS=Path.home()/".lmstudio/bin/lms"
+LMS=Path.home()/('.lmstudio/bin/lms.exe' if desktop.WINDOWS else '.lmstudio/bin/lms')
 _LOCK=threading.RLock()
 
 def session():
@@ -17,7 +17,7 @@ def session():
 # LM Studio's HTTP /models may list only active instances, or include JIT entries.
 # The disk catalogue and process list are the source of truth for local loading.
 def lms_data(*args):
-    p=subprocess.run([str(LMS),*args,'--json'],capture_output=True,timeout=12,check=True)
+    p=desktop.command([str(LMS),*args,'--json'],capture_output=True,timeout=12,check=True)
     return json.loads(p.stdout)
 
 def installed():
@@ -58,12 +58,12 @@ def wait_for_service(s,identifier=None):
 def load_preset(identifier,seconds,key):
     command=[str(LMS),"load",key,"--identifier",identifier,"--context-length","4096","--parallel","1"]
     if seconds is not None:command.extend(["--ttl",str(seconds or 60)])
-    subprocess.run(command+["--yes"],capture_output=True,timeout=150,check=True)
+    desktop.command(command+["--yes"],capture_output=True,timeout=150,check=True)
 
 def release_preset(identifier):
     if not re.fullmatch(re.escape(JOB_PREFIX)+r"[0-9a-f]{24}",identifier):return False
     try:
-        subprocess.run([str(LMS),"unload",identifier],capture_output=True,timeout=15,check=True)
+        desktop.command([str(LMS),"unload",identifier],capture_output=True,timeout=15,check=True)
         return True
     except (OSError,subprocess.SubprocessError):return False
 
@@ -72,7 +72,7 @@ class LoadingError(Exception):pass
 def ensure(s,key,seconds):
     status=lms_data('server','status')
     if status.get('running') is False:
-        subprocess.run([str(LMS),'server','start','--port','1234','--bind','127.0.0.1'],
+        desktop.command([str(LMS),'server','start','--port','1234','--bind','127.0.0.1'],
                        capture_output=True,timeout=30,check=True)
         if not wait_for_service(s):raise LoadingError('LM Studio 已启动，但接口尚未就绪。请检查访问权限。')
     elif not status.get('running') or status.get('port')!=1234:
