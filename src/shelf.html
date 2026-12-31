@@ -8,7 +8,8 @@
 <div id="historyWrap">
 <button id="recentBtn" aria-label="最近阅读" title="最近阅读" aria-expanded="false" aria-controls="recentPanel"><i data-icon="history"></i></button>
 <section id="recentPanel" aria-label="最近阅读" hidden><h3>最近阅读</h3><div id="recentList"></div></section>
-</div></div></header>
+</div>
+<button id="appPreferences" aria-label="设置" title="设置 (⌘,)" aria-haspopup="dialog" aria-controls="preferenceBox"><i data-icon="gear"></i></button></div></header>
 <main id="home" class="shell">
 <div class="heading row"><h1 id="title">我的书架</h1><span id="number"></span><button class="plain" id="order" title="切换排序"><i data-icon="sort"></i><span>最近导入</span></button>
 <div class="search spacer"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索作品、作者或章节" aria-label="搜索作品、作者或章节"></div>
@@ -55,6 +56,18 @@
 <label>作品名<input id="metaName" maxlength="80"></label><label>作者<input id="metaAuthor" maxlength="100" placeholder="选填"></label>
 <label>作品简介<textarea id="metaSummary" rows="4" maxlength="1200" placeholder="填写作品简介"></textarea></label>
 <label>作品封面<select id="metaCover"></select></label><div class="row bottom"><button id="saveMeta" class="primary spacer">保存资料</button></div></dialog>
+<dialog id="preferenceBox" aria-labelledby="prefTitle">
+<div class="row"><h2 id="prefTitle">设置</h2><button class="exit spacer" aria-label="关闭设置">×</button></div>
+<section class="keyBlock">
+<h3 class="row"><i data-icon="shield"></i>隐私与加密</h3>
+<p>墨架会为你生成独立的书库密钥，保存在这台 Mac 的钥匙串中。</p>
+<div class="keyPreview row"><div><b>书库密钥</b><span aria-label="密钥已隐藏">••••  ••••  ••••  ••••</span></div>
+<button class="primary spacer" id="viewLibraryKey"><i data-icon="eye"></i>查看密钥</button></div>
+<p>通过 Mac 身份验证后显示 30 秒。请勿分享密钥。换机前请同时保留原钥匙串、加密索引和书库文件。</p>
+</section>
+<button class="prefRow" id="openMail"><i data-icon="mail"></i><span><b>发送设置</b><small>QQ 邮箱、授权码和 Kindle 收件地址</small></span><i class="spacer" aria-hidden="true">›</i></button>
+<button class="prefRow" id="openStorage"><i data-icon="drive"></i><span><b>存储位置</b><small>管理本机书库、硬盘和网盘</small></span><i class="spacer" aria-hidden="true">›</i></button>
+</dialog>
 <dialog id="mailBox">
 <div class="row"><h2>发送设置</h2><button class="exit spacer" aria-label="关闭">×</button></div>
 <p>仅读书和制作 EPUB 可跳过此项。先在 Kindle 个人文档设置里批准发件地址，再填写邮箱提供的 SMTP 授权码。</p>

@@ -1,5 +1,7 @@
 import AppKit
 import Security
+import LocalAuthentication
+import CryptoKit
 import WebKit
 import UniformTypeIdentifiers
 
@@ -10,7 +12,123 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
     var web: WKWebView!
     var endpoint: URL?
     var quitting = false
-    private func libraryKey() -> Data? {
+    // Never pass a library key through a script message, web page or pasteboard.
+    private var startupDigest: SHA256.Digest?
+    private var keySheet: NSAlert?
+    private var keyText: NSTextField?
+    private var keyHint: NSTextField?
+    private var revealButton: NSButton?
+    private var auth: LAContext?
+    private var expiry: Timer?
+    private var showingKey = false
+    private func concealKey(_ hint:String = "查看前请停止录屏和屏幕共享。") {
+        expiry?.invalidate()
+        expiry=nil
+        let old=auth
+        auth=nil
+        old?.invalidate()
+        showingKey=false
+        keyText?.stringValue="••••••••  ••••••••  ••••••••  ••••••••"
+        keyHint?.stringValue=hint
+        revealButton?.title="验证并显示"
+        revealButton?.isEnabled=true
+    }
+    @objc private func protectKey(_ n:Notification) {
+        concealKey()
+    }
+    private func openKeySheet() {
+        guard keySheet==nil, main.attachedSheet==nil, NSApp.isActive, process.isRunning else{return}
+        let sheet=NSAlert()
+        keySheet=sheet
+        sheet.messageText="书库密钥"
+        sheet.informativeText="这把密钥可解密你的书库。请勿分享或截图。下方按顺序显示 64 位十六进制字符，空格和换行只用于分组。"
+        let done=sheet.addButton(withTitle:"关闭")
+        done.keyEquivalent="\u{1b}"
+        let content=NSView(frame:NSRect(x:0,y:0,width:402,height:116))
+        let field=NSTextField(labelWithString:"")
+        field.frame=NSRect(x:0,y:57,width:402,height:53)
+        field.maximumNumberOfLines=2
+        field.lineBreakMode = .byClipping
+        field.cell?.usesSingleLineMode=false
+        field.cell?.wraps=true
+        field.font = .monospacedSystemFont(ofSize:15,weight:.medium)
+        field.alignment = .center
+        field.isSelectable=false
+        field.setAccessibilityElement(false)
+        content.addSubview(field)
+        keyText=field
+        let hint=NSTextField(wrappingLabelWithString:"")
+        hint.frame=NSRect(x:0,y:0,width:276,height:47)
+        hint.font = .systemFont(ofSize:12)
+        hint.textColor = .secondaryLabelColor
+        content.addSubview(hint)
+        keyHint=hint
+        let button=NSButton(title:"验证并显示",target:self,action:#selector(toggleKey))
+        button.frame=NSRect(x:280,y:14,width:122,height:34)
+        content.addSubview(button)
+        revealButton=button
+        sheet.accessoryView=content
+        sheet.window.sharingType = .none
+        concealKey()
+        sheet.beginSheetModal(for:main) { [weak self] _ in
+            guard let self=self else{return}
+            self.concealKey()
+            self.keySheet=nil
+            self.keyText=nil
+            self.keyHint=nil
+            self.revealButton=nil
+        }
+    }
+    @objc private func toggleKey() {
+        if showingKey {concealKey();return}
+        guard auth==nil, NSApp.isActive, let sheet=keySheet, main.attachedSheet === sheet.window else{return}
+        let context=LAContext()
+        context.localizedCancelTitle="取消"
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication,error:nil) else {
+            concealKey("无法进行 Mac 身份验证，请检查系统登录设置。");return
+        }
+        auth=context
+        revealButton?.isEnabled=false
+        keyHint?.stringValue="正在验证身份…"
+        context.evaluatePolicy(.deviceOwnerAuthentication,localizedReason:"查看墨架的书库加密密钥") { [weak self] ok,_ in
+            DispatchQueue.main.async {
+                guard let self=self, self.auth === context else{return}
+                self.auth=nil
+                context.invalidate()
+                guard ok else {self.concealKey("验证未完成，密钥已隐藏。");return}
+                self.displayVerifiedKey()
+            }
+        }
+    }
+    private func displayVerifiedKey() {
+        guard let sheet=keySheet, main.attachedSheet === sheet.window, NSApp.isActive,
+              process.isRunning, !quitting, var data=libraryKey(create:false) else {
+            concealKey("未能读取当前书库密钥，请回到墨架后重试。");return
+        }
+        defer {data.resetBytes(in:0..<data.count)}
+        guard data.count==32, SHA256.hash(data:data)==startupDigest, NSApp.isActive,
+              main.attachedSheet === sheet.window else {
+            concealKey("无法确认密钥与当前书库匹配，已停止显示。");return
+        }
+        keyText?.stringValue=Self.groupedKey(data)
+        keyHint?.stringValue="30 秒后自动隐藏。请勿分享给任何人。"
+        revealButton?.title="立即隐藏"
+        showingKey=true
+        let timer=Timer(timeInterval:30,repeats:false){[weak self] _ in self?.concealKey("已自动隐藏。再次查看需要重新验证。")}
+        expiry=timer
+        RunLoop.main.add(timer,forMode:.common)
+    }
+    static func groupedKey(_ data:Data)->String {
+        data.enumerated().map { i,b in
+            let sep=i==16 ? "\n" : (i>0 && i%4==0 ? "  " : "")
+            return sep+String(format:"%02X",b)
+        }.joined()
+    }
+    @objc private func openPreferences() {
+        guard main.attachedSheet==nil else{return}
+        web.evaluateJavaScript("window.openPreferences?.()")
+    }
+    private func libraryKey(create:Bool = true) -> Data? {
         let query: [String:Any] = [kSecClass as String:kSecClassGenericPassword,
             kSecAttrService as String:"org.inkshelf.community.library",
             kSecAttrAccount as String:"InkShelf AES-256 v1",
@@ -22,7 +140,7 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
         let status=SecItemCopyMatching(read as CFDictionary,&result)
         if status==errSecSuccess, let bytes=result as? Data, bytes.count==32 {return bytes}
         let base=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/InkShelfCommunity")
-        guard status==errSecItemNotFound, !FileManager.default.fileExists(atPath:base.appendingPathComponent("catalog.ink").path) else{return nil}
+        guard create, status==errSecItemNotFound, !FileManager.default.fileExists(atPath:base.appendingPathComponent("catalog.ink").path) else{return nil}
         var bytes=Data(count:32)
         guard bytes.withUnsafeMutableBytes({SecRandomCopyBytes(kSecRandomDefault,32,$0.baseAddress!)})==errSecSuccess else{return nil}
         var attrs=query
@@ -53,6 +171,8 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
             let m=NSMenu(title:title);item.submenu=m;return m
         }
         let app=menu("墨架")
+        app.addItem(withTitle:"设置…",action:#selector(openPreferences),keyEquivalent:",").target=self
+        app.addItem(.separator())
         app.addItem(withTitle:"隐藏墨架",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
         app.addItem(withTitle:"退出墨架",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let edit=menu("编辑")
@@ -61,13 +181,17 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
         }
         let shelf=menu("书架")
         shelf.addItem(withTitle:"打开本地漫画…",action:#selector(openLocal),keyEquivalent:"o").target=self
-        shelf.addItem(withTitle:"回到 普通书架",action:#selector(reset),keyEquivalent:"r").target=self
+        shelf.addItem(withTitle:"回到普通书架",action:#selector(reset),keyEquivalent:"r").target=self
         shelf.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         NSApp.mainMenu=bar
         main.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)
         message("正在打开书库，请稍候。")
         guard var secret=libraryKey() else {message("无法读取墨架书库密钥。请确认已解锁原 Mac 钥匙串，退出后重试。");return}
+        startupDigest=SHA256.hash(data:secret)
+        for event in [NSWorkspace.willSleepNotification,NSWorkspace.screensDidSleepNotification,NSWorkspace.sessionDidResignActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(protectKey(_:)),name:event,object:nil)
+        }
         let input=Pipe()
         let resources=Bundle.main.resourceURL!
         process.currentDirectoryURL=resources
@@ -118,7 +242,7 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
         }
     }
     @objc func reset(){web.evaluateJavaScript("window.hidePrivate?.()")}
-    func applicationDidResignActive(_ n:Notification){if main?.attachedSheet==nil {reset()}}
+    func applicationDidResignActive(_ n:Notification){if showingKey {concealKey()};if main?.attachedSheet==nil {reset()}}
     func applicationShouldHandleReopen(_ sender:NSApplication, hasVisibleWindows flag:Bool)->Bool { main.makeKeyAndOrderFront(nil); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ s:NSApplication)->Bool {true}
     func applicationShouldTerminate(_ s:NSApplication)->NSApplication.TerminateReply {
@@ -140,6 +264,7 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
         return .terminateLater
     }
     func applicationWillTerminate(_ notification:Notification) {
+        concealKey()
         quitting=true
         if process.isRunning { process.terminate() }
     }
@@ -150,6 +275,7 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
     func userContentController(_ c: WKUserContentController,didReceive msg:WKScriptMessage){
         guard let url=endpoint,msg.frameInfo.isMainFrame,msg.frameInfo.request.url==url,
               let d=msg.body as? [String:String],let action=d["action"] else {return}
+        if action=="keySheet" {openKeySheet();return}
         if action=="direct"{openLocal();return}
         if action=="fullscreen"{
             let full=main.styleMask.contains(.fullScreen)

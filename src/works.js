@@ -520,8 +520,10 @@ document.addEventListener('pointerdown',outsideHistory);
 document.addEventListener('focusin',outsideHistory);
 window.addEventListener('blur',closeHistory);
 
-$('mailSetup').onclick=$('setupForSend').onclick=async()=>{
+$('openMail').onclick=$('mailSetup').onclick=$('setupForSend').onclick=async()=>{
+ const owner=$('locations').open?$('locations'):($('preferenceBox').open?$('preferenceBox'):$('collectionBox'));
  const data=await api('mail-settings');
+ if(!owner.open)return;
  $('mailFrom').value=data.sender;
  $('mailFrom').readOnly=!!data.sender;
  $('mailTo').value=data.recipient;

@@ -22,8 +22,12 @@ Node 22 or later is required. Allow several GB of free space. The build installs
 2. Open a cover and select a chapter. Click the middle of the page for controls. **阅读设置** offers left-to-right, right-to-left, vertical paging, scrolling and optional local 2× upscaling. Press **F** for full screen.
 3. Check individual chapters or **全选**, select **制作 EPUB**, inspect spreads in **拼页校对**, then build. The default target is 1264 × 1680. Stretching a spread to fill a landscape screen may change its proportions.
 4. **秘密书架** is the encrypted shelf. Hover to reveal a cover. Press **⌘R** to return to the ordinary shelf. The app uses the current Mac login keychain. Anyone with access to an unlocked session can open it. Keep your original keychain, encrypted index and library folders together when planning backups. The original external files remain unchanged. In 2.1.1, moving a chapter to the private shelf also protects indexed compilations containing it. Connect all related drives and retry if interrupted. Earlier files and caches are not retroactively scanned.
-5. Network integrations are optional. Bangumi receives search terms on request. First-page recognition requires a trusted vision server on this Mac. For delivery, open **存储位置 → 发送设置** and configure a QQ SMTP authorization code and a Kindle address. **制作并发送** sends a readable EPUB after confirmation. Amazon.com collection automation is experimental, requires Microsoft Edge and may request manual sign-in. A mail receipt does not confirm Kindle delivery.
+5. Network integrations are optional. Bangumi receives search terms on request. First-page recognition requires a trusted vision server on this Mac. For delivery, open **设置 → 发送设置** and configure a QQ SMTP authorization code and a Kindle address. **制作并发送** sends a readable EPUB after confirmation. Amazon.com collection automation is experimental, requires Microsoft Edge and may request manual sign-in. A mail receipt does not confirm Kindle delivery.
 
 Use only content you have permission to process. No comics are supplied for download. InkShelf is independent of the services it supports.
 
 [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Third-party notices](THIRD_PARTY.md) · [AGPL-3.0-only](LICENSE)
+
+### Viewing the library key
+
+Open **设置** with the gear or Command-comma. Choose **查看密钥 → 验证并显示** and authenticate on your Mac. The native sheet masks the key after 30 seconds or when the app loses focus. Stop screen sharing first. Never share the key. Keep the original keychain, library index and folders. Viewing a key alone does not create a restorable backup.

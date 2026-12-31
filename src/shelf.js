@@ -1,6 +1,6 @@
 'use strict';
 const $=i=>document.getElementById(i), node=(tag,cls='',text='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n};
-const icons={check:'M4 12l5 5L20 6',history:'M3 5v5h5M3.3 10a9 9 0 1 1 1.6 7M12 7v5l3.5 2',drive:'M5 4h14l3 11v5H2v-5zM2 15h20M6 17.5h1m3 0h1',shield:'M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6',eyeoff:'M3 3l18 18M4 6Q2 8 1 12q5 10 15 7M8 5q10-3 15 7l-3 4M9 9a4 4 0 005 6',eye:'M1 12Q12-5 23 12 12 29 1 12zM16 12a4 4 0 11-8 0 4 4 0 018 0',plus:'M12 4v16M4 12h16',search:'M18 10a8 8 0 11-16 0 8 8 0 0116 0M16 16l6 6',sort:'M2 6h13M2 12h9M2 18h6M19 4v16m-4-4 4 4 4-4',folder:'M2 6q0-2 2-2h5l3 3h9q1 0 1 2v10H2zM2 10h20',more:'M4 12h.5m7.5 0h.5m7 0h.5'};
+const icons={gear:'M9.5 3 10 1.8h4L14.5 4l2 .9 2.1-1.1 2.6 2.8-1.1 2.1.8 1.9 2.1.6v3.3l-2.2.6-.8 1.8 1 2-2.7 2.5-2-1-1.8.7-.6 1.7h-3.8l-.6-2-1.9-.9-2 1-2.6-2.7 1-1.9-.8-2L1 14v-3.5L3.2 10l.8-2-1-2 2.7-2.3 2 1 1.8-.7zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',mail:'M3 5h18v14H3zM3 6l9 7 9-7',check:'M4 12l5 5L20 6',history:'M3 5v5h5M3.3 10a9 9 0 1 1 1.6 7M12 7v5l3.5 2',drive:'M5 4h14l3 11v5H2v-5zM2 15h20M6 17.5h1m3 0h1',shield:'M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6',eyeoff:'M3 3l18 18M4 6Q2 8 1 12q5 10 15 7M8 5q10-3 15 7l-3 4M9 9a4 4 0 005 6',eye:'M1 12Q12-5 23 12 12 29 1 12zM16 12a4 4 0 11-8 0 4 4 0 018 0',plus:'M12 4v16M4 12h16',search:'M18 10a8 8 0 11-16 0 8 8 0 0116 0M16 16l6 6',sort:'M2 6h13M2 12h9M2 18h6M19 4v16m-4-4 4 4 4-4',folder:'M2 6q0-2 2-2h5l3 3h9q1 0 1 2v10H2zM2 10h20',more:'M4 12h.5m7.5 0h.5m7 0h.5'};
 function icon(name){const i=node('i');i.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="'+(name==='more'?3.5:1.7)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[name]+'"/></svg>';return i}
 document.querySelectorAll('[data-icon]').forEach(i=>i.replaceWith(icon(i.dataset.icon)));
 let mode='sfw',byName=false,books=[],roots=[],demos=true,current=null,editing=null,files=[],chosenPath='',tokens={},rev=0,refreshId=0,timer,uploading=false,detailNonce=0;
@@ -21,6 +21,15 @@ function notify(s){
 window.onunhandledrejection=e=>notify(e.reason?.message||'请重试');
 function modal(i){closeHistory();clearCovers();const box=$(i);box.querySelector('.note')?.remove();if(!box.open)box.showModal()}
 document.querySelectorAll('.exit').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+window.openPreferences=()=>{
+ if(document.querySelector('dialog[open]'))return;
+ modal('preferenceBox')
+};
+$('appPreferences').onclick=window.openPreferences;
+$('openStorage').onclick=locations;
+$('viewLibraryKey').onclick=()=>{
+ if($('preferenceBox').open)native('keySheet')
+};
 function link(path,i){return path+(tokens[i]?'?token='+tokens[i]:'')}
 function conceal(){
  const prev=tokens;tokens={};detailNonce++;
