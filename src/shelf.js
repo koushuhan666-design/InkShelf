@@ -39,7 +39,7 @@ function conceal(){
 function setMode(m){
  if(uploading&&m!=='sfw')return;
  closeQuick();discardLookups();closeHistory();workList=[];clearCovers();chosenEpisodes.clear();workId=null;$('home').hidden=false;$('workView').hidden=true;$('workArt').replaceChildren();$('episodes').replaceChildren();rev++;conceal();document.querySelectorAll('dialog[open]').forEach(b=>b.close());
- $('workNames').replaceChildren();$('archiveList').replaceChildren();
+ $('workNames').replaceChildren();
  $('workTitle').textContent=$('author').textContent=$('summary').textContent=$('crumb').textContent='';
  $('grid').replaceChildren();$('toast').hidden=true;books=[];mode=m;$('search').value='';files=[];
  $('sfw').classList.toggle('active',m==='sfw');$('nsfw').classList.toggle('active',m==='nsfw');
@@ -62,12 +62,14 @@ window.addEventListener('keydown',e=>{
   if(e.key==='ArrowRight')$('next').click();if(e.key==='ArrowLeft')$('prev').click()
  }
 });
+let workflow={};
 async function refresh(){
  const seq=++refreshId;
  let v=await api('books?mode='+mode);if(seq!==refreshId)return;
  const changed=JSON.stringify([v.books,v.locations,v.demos])!==JSON.stringify([books,roots,demos]);
+ workflow=v.defaults||workflow;
  if(!changing)readerVersion=v.readerVersion||'made';
- books=v.books;roots=v.locations;demos=v.demos;autoQueries=v.autoQueries||autoQueries;autoAI=v.autoAI||autoAI;showLookupState(v.visionEnabled,v.visionProvider,v.visionBase);
+ books=v.books;roots=v.locations;demos=v.demos;autoQueries=v.autoQueries||autoQueries;autoAI=v.autoAI||autoAI;showLookupState(v.visionEnabled,v.visionProvider,v.visionBase);activeAI.manualAI=!!v.manualAI;
  if(changed||(!workId&&!$('grid').children.length))draw();
  processImports();
  if(current){current=books.find(b=>b.id===current.id);if(!current)$('details').close();else if(changed)buildInfo()}
@@ -260,9 +262,9 @@ async function openBook(b){
   if(nonce!==detailNonce||mode!=='nsfw'){await api('lock',{[b.id]:t.token});return}
   tokens[b.id]=t.token
  }
- fileProof={b,start:1,end:b.pages,label:b.title,marks:{}};$('reviewFile').checked=false;
+ fileProof={b,start:1,end:b.pages,label:b.title,marks:{}};$('reviewFile').checked=!!workflow.review;
  current=b;$('detailTitle').textContent=b.title;
- $('range').max=b.pages;$('options').reset();$('page').onerror=()=>{if(current)notify('页面读取失败，请检查存储连接。')};
+ $('range').max=b.pages;applyBuildDefaults($('options'));$('page').onerror=()=>{if(current)notify('页面读取失败，请检查存储连接。')};
  $('stageCover').replaceChildren();
  if(b.private)$('stageCover').append(artFor(b,b.title,true));
  go(1);buildInfo();modal('details')
@@ -284,10 +286,11 @@ function buildInfo(){
  const b=current;
  $('buildDest').textContent=b.demo?'样书成品保存到本机样书目录。':'成品与原稿同目录 · '+label(loc(b));
  $('build').disabled=busy(b)||!loc(b).online;
- $('build').textContent=busy(b)?b.status:$('reviewFile').checked?'检测并预览':b.exports.length?'重新制作 EPUB':'制作 EPUB';
+ $('build').textContent=busy(b)?b.status:$('reviewFile').checked?'检测并预览':b.exports.some(f=>f.available)?'重新制作 EPUB':'制作 EPUB';
  $('progress').textContent=b.progress||'将保留高质量原版，超限时另生成压缩版或分册。';
  $('outputs').replaceChildren();
  for(let [i,f] of b.exports.entries()){
+  if(!f.available)continue;
   let a=node('button','','访达显示 · '+size(f.size)+' · '+f.name);
   a.title=f.name;a.onclick=async()=>{const x=await api(link('output/'+b.id+'/'+i,b.id));if(current?.id===b.id)native('reveal',x.path)};
   const rd=node('button','','阅读 EPUB');rd.onclick=async()=>{
@@ -308,7 +311,7 @@ async function commitFile(previewToken='',pairable=false){
  try{await api(link('build/'+b.id,b.id),d);await refresh();return true}finally{if(current)buildInfo()}
 };
 window.addEventListener('DOMContentLoaded',()=>setMode('sfw'));
-setInterval(()=>{if(!document.hidden&&books.some(b=>busy(b)||b.archives?.some(t=>["waiting","checking","login"].includes(t.state))))refresh()},1800);
+setInterval(()=>{if(!document.hidden&&books.some(busy))refresh()},1800);
 setInterval(()=>{if(!document.hidden&&roots.length>1&&!books.some(busy))refresh()},15000);
 window.onfocus=()=>refresh();
 

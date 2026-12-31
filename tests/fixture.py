@@ -20,5 +20,5 @@ def call(path,body=None,expected=200):
 assert call('books')['books']==[] and call('books?mode=nsfw')['books']==[]
 assert t.active()['id']=='local' and len(call('books')['locations'])==1
 assert call('recipient')==dict(address='')
-assert not t.archives.listing()
+assert 'archive_login' not in t.app.view_functions and not hasattr(t,'archives')
 call('prefs',dict(demos=True))

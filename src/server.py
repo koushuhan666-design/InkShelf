@@ -7,7 +7,7 @@ sys.path[:0]=[str(ROOT),str(ROOT/'packages')]
 from flask import Flask, request, send_file, abort, jsonify
 from PIL import Image, ImageFilter, ImageOps
 from waitress import create_server
-import vault,fcntl,kindle_collections,sr_store
+import vault,fcntl,sr_store
 import engine, epub_limit, v4, reader, enrich, kindle_mail
 os.umask(0o077)
 HOME=Path(os.environ.get('INKSHELF_COMMUNITY_HOME',Path.home()/'Library/Application Support/InkShelfCommunity'))
@@ -100,6 +100,19 @@ def output_asset(b,record):
         return vault.Asset(directory,record['name'])
     return directory/record['name']
 
+def preflight_asset(directory,name,expected):
+    raw=directory/name
+    sealed=vault.Asset(directory,name)
+    if raw.is_symlink() or sealed.is_symlink():raise Problem('书库文件链接已变化。')
+    if not raw.is_file() and not sealed.is_file():
+        raise Problem('原稿或成品缺失，未切换书架。请将文件恢复至原位置或等待同步完成再试。')
+    if expected:
+        for item in (raw,sealed):
+            if item.is_file():
+                with item.open('rb') as f:
+                    if hashlib.file_digest(f,'sha256').hexdigest()!=expected:
+                        raise Problem('原稿或成品已变化，未切换书架。请恢复原文件后重试。')
+
 def protect_collections(member):
     # A compilation belongs to its first chapter on disk, which may be on another drive.
     pending=[]
@@ -109,7 +122,9 @@ def protect_collections(member):
         targets=[f for f in records if member in f.get('members',[]) and len(f['members'])>1]
         if not targets:continue
         if owner['status'] in ('制作中','排队中'):raise Problem('含此章节的作品仍在制作，请完成后重试。')
-        pending.append((owner,book_directory(owner),records,targets))
+        directory=book_directory(owner)
+        for f in targets:preflight_asset(directory,f['name'],f.get('digest'))
+        pending.append((owner,directory,records,targets))
     for owner,directory,records,targets in pending:
         for record in targets:
             vault.protect_file(directory,record['name'],record['digest'])
@@ -118,7 +133,7 @@ def protect_collections(member):
 
 
 def init(secret=None):
-    global index,instance,sessionpath,archives
+    global index,instance,sessionpath
     if secret is None:raise RuntimeError('需要由墨架启动')
     instance=(HOME/'.running').open('a+b')
     fcntl.flock(instance,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -158,7 +173,7 @@ def init(secret=None):
     sql("update books set status='已中断',progress='可重新制作' where status in ('制作中','排队中')")
     sql('create table if not exists protected_ids(id text primary key)')
     sql('insert or ignore into protected_ids select id from books where private=1 and demo=0')
-    archives=kindle_collections.Queue(sql,HOME)
+    sql('create table if not exists workflow(id integer primary key, prefs text)')
 def check_name(s):
     if not isinstance(s,str) or not s.strip():raise Problem('请填写书名。')
     return s.strip()[:100]
@@ -205,6 +220,7 @@ def insert(f,loc,priv,title,series,grouping="auto",volume="",ordinal=0,chapter_p
                 if (not isinstance(starts,list) or not starts or starts[0]!=1 or
                     any(type(x)!=int or x<1 or x>pages for x in starts) or starts!=sorted(set(starts))):
                     raise Problem('章节起始页需从 1 开始，按页码递增。')
+                info['manualToc']=True
                 info['toc']=[dict(page=x,title=f'第 {n} 话') for n,x in enumerate(starts,1)] if len(starts)>1 else []
         if ext=='.pdf':
             result=enrich.pdf_group(title,info.get('pdfTitle'))
@@ -338,7 +354,7 @@ def vision_config(data):
     return dict(enabled=enabled,host=host,port=port_number,model=model.strip(),
                 autoUnload=auto_unload,unloadSeconds=idle,managed=managed,
                 autoSfw=data.get('autoSfw') is True,autoNsfw=data.get('autoNsfw') is True,
-                aiSfw=data.get('aiSfw') is True,aiNsfw=data.get('aiNsfw') is True,
+                manualAI=data.get('manualAI') is True,aiSfw=data.get('aiSfw') is True,aiNsfw=data.get('aiNsfw') is True,
                 provider=provider,base=base,keySaved=provider!='local' and data.get('keySaved') is True)
 
 def vision_preferences():
@@ -544,6 +560,20 @@ def pair_books(i,target):
 def pair(i):
     with changes:pair_books(i,request.json.get('target'))
     return dict(ok=True)
+def shared_toc(b,meta):
+    # Only share boundaries for identical page streams, never for a manual pairing alone.
+    chosen=meta
+    if meta.get('manifest'):
+        peers=sql("""select d.info from variants v join variants w on v.groupid=w.groupid
+            join books p on p.id=w.member join descriptions d on d.id=p.id
+            where v.member=? and p.pages=? and p.private=? order by p.created desc,p.id""",
+            b['id'],b['pages'],b['private'])
+        info=[json.loads(x['info']) for x in peers]
+        peers=[x for x in info if x.get('manifest')==meta['manifest']]
+        if peers:
+            chosen=max(peers,key=lambda m:(bool(m.get('manualToc')),len(enrich.chapters(m,b['pages'])) if not m.get('manualToc') else 0))
+    return enrich.chapters(chosen,b['pages'])
+
 @route('books')
 def books():
     demos=first('select demos from prefs')['demos']
@@ -554,10 +584,7 @@ def books():
     variants={m['member']:m['groupid'] for m in sql('select * from variants')}
     private_map={x['id']:x['private'] for x in sql('select id,private from books')}
     jobs={x['id']:x['stamp'] for x in sql('select * from last_jobs')}
-    queue={}
-    for task in archives.listing():queue.setdefault(task['book'],[]).append(task)
     for r in rows:
-        r['archives']=queue.get(r['id'],[])
         r['sealed']=bool(r['private'] and not r['demo'])
         if not r['demo'] and not r['private']:
             r['sealed']=bool(sql('select id from protected_ids where id=?',r['id']))
@@ -565,15 +592,19 @@ def books():
         r['variant']=variants.get(r['id'],r['id'])
         r['info']=allmeta.get(r['id'],{})
         r['info'].pop('fingerprints',None)
+        r['info']['toc']=shared_toc(r,r['info'])
         r['info'].pop('manifest',None)
-        r['info']['toc']=enrich.chapters(r['info'],r['pages'])
         if r['demo']:
             r['info'].setdefault('summary',enrich.samples.get(r['id'],''))
             r['info'].setdefault('author','墨架试读集')
-        original=json.loads(r['exports'])
         r['exports']=visible_exports(r,private_map)
-        hidden={Path(f['name']).stem for f in original if f not in r['exports']}
-        r['archives']=[job for job in r['archives'] if job['stem'] not in hidden]
+        for record in r['exports']:
+            try:
+                directory=dest(r) if r['demo'] else book_directory(r)
+                path=vault.Asset(directory,record['name']) if r['sealed'] or record.get('sealed') else directory/record['name']
+                record['available']=path.is_file() and not path.is_symlink() and path.stat().st_size==record['size']
+            except Exception:
+                record['available']=False
         r['format']=Path(r.pop('source')).suffix[1:].upper()
         pos=positions.get(r['id'],{})
         r['read']=pos.get('page',0)
@@ -588,6 +619,7 @@ def books():
         byid={b['id']:b for b in rows}
         for owner in rows:
             for f in owner['exports']:
+                if not f['available']:continue
                 pos=positions.get(owner['id']+':'+f['name'])
                 if not pos or not f.get('master',True) or re.search(r'-(?:网传|邮件)(?:-第\d+册|Q\d+)\.epub$',f['name']):continue
                 ranges=f.get('selection')
@@ -597,7 +629,28 @@ def books():
                     b=byid.get(i)
                     if b and u<=pos['page']<=v and pos['stamp']>b['stamp']:
                         b.update(stamp=pos['stamp'],read=a+round((pos['page']-u)*(z-a)/max(1,v-u)))
-    return dict(books=rows,readerVersion=version,locations=locs,demos=demos,visionEnabled=opts['enabled'],visionProvider=opts['provider'],visionBase=opts['base'],autoAI=dict(sfw=opts['aiSfw'],nsfw=opts['aiNsfw']),autoQueries=dict(sfw=opts['autoSfw'],nsfw=opts['autoNsfw']))
+    return dict(books=rows,defaults=workflow_defaults(),readerVersion=version,locations=locs,demos=demos,manualAI=opts['manualAI'],visionEnabled=opts['enabled'],visionProvider=opts['provider'],visionBase=opts['base'],autoAI=dict(sfw=opts['aiSfw'],nsfw=opts['aiNsfw']),autoQueries=dict(sfw=opts['autoSfw'],nsfw=opts['autoNsfw']))
+WORKFLOW_DEFAULTS=dict(edition='A',mode='rtl',pair='auto',layout='auto',target='web',quality=95,
+                       trim=True,fill=True,review=False,sr='anime',direction='auto',spread='single')
+def workflow_defaults():
+    row=sql('select prefs from workflow where id=1')
+    return {**WORKFLOW_DEFAULTS,**(json.loads(row[0]['prefs']) if row else {})}
+
+@route('workflow','POST')
+def set_workflow():
+    data=request.json
+    if not isinstance(data,dict):abort(400)
+    version=data.get('version')
+    if version not in ('made','original'):abort(400)
+    opts={k:data.get(k,v) for k,v in WORKFLOW_DEFAULTS.items()}
+    build_options(opts)
+    if (opts['direction'] not in ('auto','ltr','rtl','scroll','vertical') or opts['spread'] not in ('single','double')
+        or opts['sr'] not in sr_store.METHODS or any(type(opts[k]) is not bool for k in ('trim','fill','review'))):abort(400)
+    with connect() as c:
+        c.execute('insert or replace into reader_preference values(1,?)',(version,))
+        c.execute('insert or replace into workflow values(1,?)',(json.dumps(opts),))
+    return dict(defaults=opts,readerVersion=version)
+
 @route('reader-version','POST')
 def reader_version():
     value=request.json.get('version')
@@ -716,11 +769,15 @@ def open_read(src,title,identity,private=None):
     owner=sql('select series,demo,private from books where id=?',identity.split(':',1)[0])
     series=owner[0]['series'] if owner else ''
     if series:
-        style=sql('''select m.direction,m.layout from reading_modes m join books b on b.id=m.key
+        style=sql('''select m.direction,m.layout from reading_modes m join books b on b.id=substr(m.key,1,instr(m.key||':',':')-1)
             where b.private=? and b.demo=? and b.series=? collate nocase order by m.stamp desc limit 1''',
             owner[0]['private'],owner[0]['demo'],series)
     else:style=sql('select direction,layout from reading_modes where key=?',identity)
     if style:settings.update(style[0])
+    else:
+        defaults=workflow_defaults()
+        if defaults['direction']!='auto' or defaults['spread']!='single':
+            settings.update(direction=defaults['direction'],layout=defaults['spread'])
     detected=enrich.reading_style(src,series+' '+title)
     offset=sql('select frac from offsets where key=?',identity)
     return dict(id=code,title=title,stamp=prev[0]['stamp'] if prev else 0,frac=offset[0]['frac'] if offset else 0,toc=enrich.parse(src).get('toc',[]),pages=count,rtl=rtl,kind=src.suffix[1:].upper(),
@@ -920,10 +977,14 @@ def edit(i):
         except (ValueError,TypeError):raise Problem('请输入有效的分段序号。')
         if not b['demo'] and d['mode']=='nsfw' and not b['private']:
             path=book_directory(b)
+            # Check the entire set before moving any plaintext or changing the shelf.
+            assets=managed_assets(b,path)
+            for name,expected in assets.items():
+                preflight_asset(path,name,expected)
             protect_collections(i)
             # A marker alone cannot prove a prior migration finished. Retry every managed file.
             sql('insert or ignore into protected_ids values(?)',i)
-            vault.migrate(path,managed_assets(b,path))
+            vault.migrate(path,assets)
         if b['series']!=d['series'].strip()[:80] or b['private']!=int(d['mode']=='nsfw'):pair_books(i,None)
         if b['source'].endswith('.pdf') and 'volume' in d:
             old=sql('select info from descriptions where id=?',i)
@@ -1282,7 +1343,7 @@ def original_volumes(src,out,stem,cap,progress,ranges=None):
 
 def chapter_bounds(b):
     meta=sql('select info from descriptions where id=?',b['id'])
-    toc=enrich.chapters(json.loads(meta[0]['info']),b['pages']) if meta else []
+    toc=shared_toc(b,json.loads(meta[0]['info'])) if meta else []
     starts=[x['page'] for x in toc] or [1]
     return list(zip(starts,[n-1 for n in starts[1:]]+[b['pages']]))
 
@@ -1385,7 +1446,7 @@ def direct_info():
     try:return direct_plan(request.json)
     except (KeyError,ValueError):raise Problem('EPUB 已更改或无法读取，请核对原文件。')
 
-def deliver_existing(ids,plan,archive):
+def deliver_existing(ids,plan):
     done=0
     def progress(msg):job_state(ids,'制作中',msg)
     try:
@@ -1414,10 +1475,7 @@ def deliver_existing(ids,plan,archive):
                 except Exception:receipt='提交结果未知，请先核对已发送邮件。'
                 if not receipt.startswith('发件服务器已接受邮件'):raise Problem(receipt)
                 done+=1
-                if archive:
-                    try:archives.accepted(i,f.stem,archive)
-                    except Exception:raise Problem('邮件已接受，自动归档失败，请勿重复发送。')
-            job_state(ids,'已完成',f'发件服务器已接受 {done} 册 · '+('已安排自动归档' if archive else 'Kindle 入库待确认'))
+            job_state(ids,'已完成',f'发件服务器已接受 {done} 册 · Kindle 入库待确认')
     except Exception as e:
         msg=str(e) if isinstance(e,Problem) else '请检查 EPUB、可用空间及书库连接。'
         job_state(ids,'发送未完成',f'已提交 {done}/{plan["count"]} 册 · '+msg)
@@ -1429,17 +1487,13 @@ def direct_send():
         plan=direct_plan(data)
         if not plan.get('address') or not plan.get('sender') or data.get('approved')!=plan:
             raise Problem('发送信息已变化，请重新确认。')
-        archive=''
-        if data.get('autoArchive') is True:
-            raw=data.get('archiveName')
-            if not isinstance(raw,str) or not raw.strip() or len(raw)>80 or not raw.isprintable():raise Problem('请核对收藏夹名称。')
-            archive=raw.strip()
+        if data.get('autoArchive'):raise Problem('自动归档已暂停，请重新确认发送。')
         ids=list(dict.fromkeys(p['id'] for p in plan['plans']))
         job_state(ids,'排队中','等待发送 EPUB')
-        run.submit(deliver_existing,ids,plan,archive)
+        run.submit(deliver_existing,ids,plan)
     return dict(ok=True)
 
-def make_collection(items,opts,target,title,mail,archive_name="",reuse=None):
+def make_collection(items,opts,target,title,mail,reuse=None):
     anchor=items[0][0]
     ids=list(dict.fromkeys(it[0]['id'] for it in items))
     count=len(items)
@@ -1495,12 +1549,7 @@ def make_collection(items,opts,target,title,mail,archive_name="",reuse=None):
                     if not receipt.startswith('发件服务器已接受邮件'):
                         job_state(ids,'发送未完成',f'成品已保存 · 已提交 {n-1}/{len(send)} 册 · '+receipt)
                         return
-                    if archive_name:
-                        try:archives.accepted(anchor['id'],f.stem,archive_name)
-                        except Exception:
-                            job_state(ids,'发送未完成',f'邮箱已接受 {n}/{len(send)} 册，归档队列写入失败。先核对邮箱，请勿重发。')
-                            return
-                result=f'发件服务器已接受 {len(send)} 册' + (' · 已安排自动归档' if archive_name else ' · Kindle 入库待确认')
+                result=f'发件服务器已接受 {len(send)} 册 · Kindle 入库待确认'
             job_state(ids,'已完成',result)
     except Exception as e:
         msg=str(e) if isinstance(e,Problem) else '请检查原稿、磁盘空间及存储连接后重试。'
@@ -1514,13 +1563,7 @@ def collection():
     if mail and (d.get('send') is not True or d.get('target')!='mail' or mail!=recipient()['address']):
         raise Problem('请重新核对 Kindle 收件地址。')
     if d.get('send') and not mail:raise Problem('尚未配置 Kindle 收件地址。')
-    archive_name=''
-    if d.get('autoArchive') is True:
-        if not mail:raise Problem('仅制作并发送时可以自动归档。')
-        raw=d.get('archiveName')
-        if not isinstance(raw,str) or not raw.strip() or len(raw.strip())>80 or any(ord(c)<32 for c in raw):
-            raise Problem('请填写不超过 80 个字的收藏夹名。')
-        archive_name=raw.strip()
+    if d.get('autoArchive'):raise Problem('自动归档已暂停，请重新确认发送。')
     entries=d.get('chapters')
     if not isinstance(entries,list) or not entries:raise Problem('请先勾选章节。')
     with changes:
@@ -1543,7 +1586,7 @@ def collection():
                 src=folder(b)/b['source']
                 if not src.is_file() or src.is_symlink():raise Problem('原稿不可用，请检查存储位置。')
                 meta=sql('select info from descriptions where id=?',i)
-                toc=enrich.chapters(json.loads(meta[0]['info']),b['pages']) if meta else []
+                toc=shared_toc(b,json.loads(meta[0]['info'])) if meta else []
                 starts=[x['page'] for x in toc] if len(toc)>1 else [1]
                 cache[i]=(b,dict(zip(starts,[n-1 for n in starts[1:]]+[b['pages']])))
             b,ranges=cache[i]
@@ -1555,20 +1598,13 @@ def collection():
             items.append((b,start,end,check_name(entry['label']),page_marks(entry.get('marks'),end-start+1,opts)))
         title=check_name(d['title'])
         job_state(cache.keys(),'排队中',f'已选 {len(items)} 话 · 等待制作')
-        run.submit(make_collection,items,opts,d['target'],title,mail,archive_name,take_preview(d.get('previewToken')))
+        run.submit(make_collection,items,opts,d['target'],title,mail,take_preview(d.get('previewToken')))
     return dict(ok=True)
 
-@route('archive-login','POST')
-def archive_login():
-    archives.login();return dict(ok=True)
-@route('archive-retry','POST')
-def archive_retry():
-    archives.retry(request.json['id']);return dict(ok=True)
 @route('busy')
 def busy():return dict(busy=bool(sql("select 1 from books where status in ('制作中','排队中')")))
 if __name__=='__main__':
     init(sys.stdin.buffer.read(32))
-    archives.start()
     server=create_server(app,host='127.0.0.1',port=0,threads=6,max_request_body_size=4*1024**3)
     port=int(server.effective_port)
     print(f'http://127.0.0.1:{port}/{key}/',flush=True)

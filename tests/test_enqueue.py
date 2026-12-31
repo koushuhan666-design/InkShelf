@@ -33,9 +33,11 @@ with patch.object(t.kindle_mail,'settings',return_value={'recipient':args['recip
   assert not p.is_relative_to(mount) and zipfile.is_zipfile(p)
   return '发件服务器已接受邮件'
  deliver.side_effect=sent
+ call('collection',args,409);deliver.assert_not_called()
+ args.pop('autoArchive');args.pop('archiveName')
  call('collection',args);f=wait()
  assert deliver.call_count==1
- assert len(t.archives.listing())==1 and t.archives.listing()[0]['stem']==Path(f['name']).stem
+ assert not hasattr(t,'archives')
  assert call('read/'+i+uri,{'output':f['name']})['pages']==4
  assert not list(mount.rglob('*.epub'))
  assert not list(mount.rglob('*.jpg'))

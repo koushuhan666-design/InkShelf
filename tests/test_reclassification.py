@@ -28,8 +28,7 @@ name=json.loads(t.book(a)['exports'])[0]['name']
 path=libA/a/name
 assert path.is_file()
 expected=hashlib.sha256(path.read_bytes()).hexdigest()
-t.archives.accepted(a,Path(name).stem,'example')
-assert public(a)['archives']
+assert 'archives' not in public(a)
 offline=base/'offline'
 disk.rename(offline)
 edit(b,'B',expect=409)
@@ -37,7 +36,7 @@ assert t.book(b)['private']==0 and (lib/b/'original.cbz').is_file()
 offline.rename(disk)
 edit(b,'B')
 assert not path.exists() and (libA/a/'original.cbz').is_file()
-assert not public(a)['exports'] and not public(a)['archives']
+assert not public(a)['exports']
 call('read/'+a,dict(output=name),404)
 edit(b,'B','sfw')
 assert public(a)['exports'][0]['sealed']
@@ -53,7 +52,7 @@ call('leaf/'+session+'/1',expected=403)
 call('position/'+session,dict(page=2,settings={},closed=True,stamp=10))
 assert t.first('select page from positions where key=?',b)['page']==2
 call('forget/'+b,{})
-assert not public(a)['exports'] and not public(a)['archives']
+assert not public(a)['exports']
 print('Cross-disk compilation, offline protection, visibility, session and progress passed')
 c=sample('isle','C')
 # Simulate an old incomplete migration with a marker, then a second interrupted copy.

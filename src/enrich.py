@@ -186,10 +186,11 @@ def reading_style(src,title):
 def catalogue(query,private=False):
     import requests
     r=requests.post('https://api.bgm.tv/v0/search/subjects',params={'limit':16},
-        headers={'User-Agent':'InkShelf/2.1.11 (local manga catalogue)'},
+        headers={'User-Agent':'InkShelf/2.1.12 (local manga catalogue)'},
         json={'keyword':query,'filter':{'type':[1],**({} if private else {'nsfw':False})}},
         timeout=(4,10),allow_redirects=False)
     r.raise_for_status()
+    from title_language import simplify,chinese_title
     matches=[]
     for item in r.json()['data']:
         if (not private and item.get('nsfw')) or item.get('platform') not in ('漫画','漫畫'):continue
@@ -200,7 +201,10 @@ def catalogue(query,private=False):
             for name in values if isinstance(values,list) else [values]:
                 name=name.get('v') if isinstance(name,dict) else name
                 if isinstance(name,str) and name.strip() and name not in credits:credits.append(name)
-        matches.append(dict(name=text(item.get('name_cn') or item['name'],80),original=text(item.get('name'),80),
+        name=text(item.get('name_cn') or item['name'],80)
+        untranslated=not chinese_title(name)
+        if not untranslated:name=simplify(name)
+        matches.append(dict(name=name,untranslated=untranslated,original=text(item.get('name'),80),
                             author=text('、'.join(credits),100),year=(item.get('date') or '')[:4],
                             summary=text(item.get('summary')),id=int(item['id'])))
     return matches[:8]

@@ -25,7 +25,18 @@ function saveRead(closed=false){
  return api('position/'+volume.id,{page:physicalPage(at),frac:scrolling()?offset:0,settings:prefs,closed,stamp:readingStamp}).catch(()=>{if(rd.open&&!closed)notify('阅读进度保存失败')})
 }
 function scheduleSave(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveRead(),210)}
-function pagesAt(n){return dual()&&n>1&&n<volume.pages?[n,n+1]:[n]}
+function leafBounds(n){
+ if(!volume.made){
+  const e=episodes().find(x=>(!story||x.variants.some(v=>v.id===sourceBook?.id))&&x.start<=n&&n<=x.end);
+  if(e)return e
+ }
+ return {start:1,end:volume.pages}
+}
+function pagesAt(n){
+ if(!dual())return [n];
+ const {start,end}=leafBounds(n);
+ return n>start&&n<end?[n,n+1]:[n]
+}
 function episodes(){
  if(story)return story.episodes;
  return (volume.toc||[]).map((t,index)=>({label:t.title,start:t.page,end:volume.toc[index+1]?.page-1||volume.pages,index}))
@@ -64,7 +75,7 @@ async function readBook(b,output='',start=0,w=null){
 }
 let readerVersion='made';
 function canRead(w,e){
- return loc(e.b).online||(readerVersion==='made'&&w.books.some(b=>loc(b).online&&b.exports.some(f=>(f.members||[b.id]).some(i=>e.variants.some(v=>v.id===i)))))
+ return loc(e.b).online||(readerVersion==='made'&&w.books.some(b=>loc(b).online&&b.exports.some(f=>f.available&&(f.members||[b.id]).some(i=>e.variants.some(v=>v.id===i)))))
 }
 function mapPage(page,start,end,a,z){
  return a+Math.round(Math.min(end-start,Math.max(0,page-start))*(z-a)/Math.max(1,end-start))
@@ -166,7 +177,7 @@ function resetSurface(){
 function paint(number,frac=0){
  if(!volume)return;
  at=Math.min(volume.pages,Math.max(1,Math.floor(number)||1));
- if(dual()&&at>1&&at%2)at--;
+ if(dual()){const first=leafBounds(at).start;if(at>first&&(at-first)%2===0)at--}
  offset=frac||0;
  if(scrolling()){
   if(!papers.classList.contains('long')||papers.dataset.book!==volume.id)buildStrip();
@@ -282,7 +293,7 @@ async function enhanceVisible(){
 }
 function movePage(step){
  if(!volume)return;
- const n=step===1?at+pagesAt(at).length:at-(dual()&&at>2?2:1);
+ const n=step===1?at+pagesAt(at).length:at-1;
  if(n>volume.pages||n<1){jumpChapter(step);return}
  paint(n)
 }
@@ -418,7 +429,7 @@ function beginSR(job){
  srDialog=job;
  $('srSpace').textContent='';$('srTitle').textContent=job.heading;
  $('srTarget').textContent=job.scope;
- $('srModel').value=srLabels[liveMethod]?liveMethod:'anime';
+ $('srModel').value=srLabels[liveMethod]?liveMethod:workflow.sr||'anime';
  $('srModel').disabled=!job.ready;
  $('srSummary').textContent='正在检查页面和本机空间…';
  $('srSave').disabled=true;$('srSave').textContent='开始超分';

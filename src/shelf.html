@@ -41,7 +41,7 @@
 <div class="spacer row pickActions"><label class="row"><input type="checkbox" id="allChapters">全选</label>
 <span id="pickCount" aria-live="polite"></span>
 <button id="srPicked" disabled title="将勾选的原稿提前超分，供阅读和制作复用">提前超分</button><button id="directOriginal" disabled>直接发送</button><button id="makePicked" disabled>制作 EPUB</button><button class="primary" id="sendPicked" disabled>制作并发送</button></div></div>
-<div id="jobMessage" role="status" hidden></div><div id="archiveList" hidden></div>
+<div id="jobMessage" role="status" hidden></div>
 <div id="batches" class="row"></div><div id="episodes"></div>
 
 </article></main>
@@ -60,8 +60,6 @@
 <p id="directNote" role="status"></p>
 <p id="directRecipient"></p>
 <button class="text" id="directSetup">发送设置</button>
-<label class="row"><input type="checkbox" id="directArchive">入库后自动加入 Kindle 收藏夹</label>
-<input id="directFolder" maxlength="80" aria-label="收藏夹名称" placeholder="收藏夹名称">
 <p id="directPrivacy" hidden>秘密书架 · 发送后邮箱和 Kindle 会保留可读副本。</p>
 <div class="row bottom"><button id="directCancel" class="exit">取消</button><button id="directConfirm" class="primary spacer" disabled>确认发送</button></div>
 </dialog>
@@ -72,9 +70,6 @@
 <p class="where" id="collectionNote"></p>
 <details id="collectionSettings"><summary>制作设置</summary></details>
 <label class="row reviewOpt"><input type="checkbox" id="reviewSelection"><b>人工核对</b><small>先检测拼页并预览，取消勾选则自动制作</small></label><div id="recipientInfo" hidden></div><button id="setupForSend" class="text" type="button" hidden>发送设置</button>
-<div id="archivePlan" hidden><label class="row"><input id="autoArchive" type="checkbox">入库后自动加入 Kindle 收藏夹</label>
-<div id="archiveSettings"><div class="row"><input id="archiveName" aria-label="Kindle 收藏夹名" maxlength="80" placeholder="收藏夹名"><button id="archiveLogin" type="button">登录亚马逊</button></div>
-<p>美国站 · 同名收藏夹会沿用，没有时新建。首次使用请在独立 Edge 中登录。归档时需保持墨架运行，退出后下次继续。</p></div></div>
 <div class="row bottom"><button class="exit" id="goChoose">返回选章</button><button class="primary spacer" id="submitCollection"></button></div>
 </dialog>
 <dialog id="actionsBox"><div class="row"><h2 id="chapterName"></h2><button class="exit spacer" aria-label="关闭">×</button></div><div id="formats"></div><label id="pairChoice">合并为同一话的不同版本<select id="pairTarget"></select></label><div class="row bottom"><button id="changeChapter">编辑章节</button><button class="primary spacer" id="makeChapter">制作 EPUB</button></div></dialog>
@@ -94,14 +89,27 @@
 <button class="primary spacer" id="viewLibraryKey"><i data-icon="eye"></i>查看密钥</button></div>
 <p>通过 Mac 身份验证后显示 30 秒。请勿分享密钥。换机前请同时保留原钥匙串、加密索引和书库文件。</p>
 </section>
+<button class="prefRow" id="openWorkflow"><i data-icon="gear"></i><span><b>阅读、超分与制作</b><small>阅读版本、翻页方式、提前超分和拼页核对</small></span><i class="spacer" aria-hidden="true">›</i></button>
 <button class="prefRow" id="openLookup"><i data-icon="search"></i><span><b>资料检索</b><small id="lookupSummary">优先联网查询 · AI 可选</small></span><i aria-hidden="true">›</i></button>
 <button class="prefRow" id="openMail"><i data-icon="mail"></i><span><b>发送设置</b><small>发件邮箱、授权码和 Kindle 收件地址</small></span><i class="spacer" aria-hidden="true">›</i></button>
 <button class="prefRow" id="openStorage"><i data-icon="drive"></i><span><b>存储位置</b><small>管理本机书库、硬盘和网盘</small></span><i class="spacer" aria-hidden="true">›</i></button>
 </dialog>
+<dialog id="workflowBox" aria-labelledby="workflowHeading">
+<div class="row"><h2 id="workflowHeading">阅读、超分与制作</h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<form id="workflowForm">
+<h3>阅读偏好</h3>
+<div class="row"><label>阅读版本<select name="version"></select></label><label>提前超分模型<select name="sr"></select></label></div>
+<div class="row"><label>默认翻页<select name="direction"></select></label><label>默认布局<select name="spread"></select></label></div>
+<p>已读作品沿用自己的翻页和布局。实时超分每次默认关闭，阅读时可手动开启。</p>
+<h3>制作默认值</h3><div id="buildDefaults"></div>
+<label class="row"><input type="checkbox" name="review">人工核对拼页，确认预览后再制作</label>
+<p>每次制作仍可调整。发送邮件始终需要单独确认。</p>
+<div class="row bottom"><button type="button" class="text" id="resetWorkflow">恢复默认值</button><button class="primary spacer" type="submit">保存设置</button></div>
+</form></dialog>
 <dialog id="lookupBox" aria-labelledby="lookupHeading">
 <div class="row"><h2 id="lookupHeading">资料检索</h2><button class="exit spacer" aria-label="关闭检索设置">×</button></div>
 <h3>联网查询书名和简介</h3>
-<p>在作品详情点「联网查资料」，自动用作品名或编号搜索 Bangumi。只提交搜索词，不上传漫画或封面。</p>
+<p>在作品详情点「联网查资料」，自动用作品名或编号搜索 Bangumi。默认仅提交搜索词。可在下方单独启用手动查询的 AI 备选。</p>
 <label class="row"><input type="checkbox" id="autoSfw">普通书架 · 导入后联网查询</label>
 <label class="row"><input type="checkbox" id="autoNsfw">秘密书架 · 导入后联网查询</label>
 <p>开启后，对应书架的新书名或编号会提交给 Bangumi，包括秘密书架的文字。候选资料需核对后保存。</p>
@@ -131,6 +139,8 @@
 <p id="unloadHint">在墨架下次加载所选模型时生效。释放内存，保留模型文件。</p>
 </div>
 </div>
+<label class="row"><input type="checkbox" id="manualAI">手动查不到中文书名时使用 AI</label>
+<p>关闭后，点击「联网查资料」只查文字。开启后如需识图，普通书架可发送第一页，秘密书架发往局域网或云端前每次确认。</p>
 <label class="row"><input type="checkbox" id="aiSfw">普通书架 · 导入后自动用 AI</label>
 <label class="row"><input type="checkbox" id="aiNsfw">秘密书架 · 导入后自动用 AI</label>
 <p>导入时可单独更改。两项都选时先联网，查不到再识图。只选 AI 会直接识别第一页。</p>
