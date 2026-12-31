@@ -1,0 +1,38 @@
+name: Windows preview check
+on:
+  push:
+    branches: [windows-preview]
+permissions: {}
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - name: Fetch the exact public revision
+        shell: pwsh
+        run: |
+          git init .
+          git -c core.autocrlf=false fetch --depth=1 "https://github.com/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          if ($LASTEXITCODE) { exit 1 }
+          git -c core.autocrlf=false checkout --detach FETCH_HEAD
+      - name: Build the x64 installer
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: Pillow==13.0.0
+          if ($LASTEXITCODE) { exit 1 }
+          python -X utf8 windows/build.py
+      - name: Check the embedded installer and run the bundled self-test on Windows
+        shell: pwsh
+        run: |
+          $out = Join-Path $PWD 'build\windows'
+          $bundle = Join-Path $out 'InkShelf.zip'
+          $dll = [Reflection.Assembly]::LoadFile((Join-Path $out 'InkShelf-Setup-x64.exe'))
+          $stream = $dll.GetManifestResourceStream('InkShelf.zip')
+          if (!$stream -or (Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash $bundle).Hash) { throw 'Payload mismatch' }
+          $stream.Dispose()
+          $dir = Join-Path $env:RUNNER_TEMP 'ink test'
+          [IO.Compression.ZipFile]::ExtractToDirectory($bundle, $dir)
+          Set-Location $dir
+          & .\python\python.exe -I -B -X utf8 .\app\selfcheck.py
+          if ($LASTEXITCODE) { exit 1 }
+          & .\python\python.exe -I -B -X utf8 -c "import win_store; print('Windows credentials API loaded')"

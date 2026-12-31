@@ -1,0 +1,9 @@
+# Windows 预览版 · 源码和第三方声明
+
+本版本完整源码见同一版本发布页的源码包。解压后按 [Windows 构建说明](../windows/README.md) 构建。安装包使用 [构建脚本](../windows/build.py) 及 [Python 依赖清单](../windows/wheels.json) 指定的工具、上游原件和 SHA-256。下列链接提供对应的源代码、许可及构建资料。第三方作品保留上游权利声明。
+
+- InkShelf 的原创代码及其构建脚本使用 [AGPL-3.0-only](../LICENSE)。安装包内含 LICENSE、THIRD_PARTY.md 和各运行时的许可文件。
+- [PyMuPDF 1.27.2.3 源码包](https://files.pythonhosted.org/packages/22/32/708bedc9dde7b328d45abbc076091769d44f2f24ad151ad92d56a6ec142b/pymupdf-1.27.2.3.tar.gz) 和 [MuPDF 1.27.2](https://github.com/ArtifexSoftware/mupdf/tree/1.27.2) 采用上游 AGPL 选项。许可文件在 app/packages/pymupdf-1.27.2.3.dist-info/COPYING。
+- [jdk4py 25.0.5.1](https://github.com/activeviam/jdk4py/tree/f0042d77807a7c4fa3dc2389a6b37481148d28c0) 使用 [Temurin 25.0.5.1+2](https://github.com/adoptium/temurin25-binaries/releases/tag/jdk-25.0.5.1%2B2) 构建。[OpenJDK 对应源码](https://github.com/openjdk/jdk25u/tree/d748fac9683a445a8d76c40f132a83604df82efb) 和 [构建工具](https://github.com/adoptium/temurin-build) 可供下载。许可及例外条款见 app/packages/jdk4py/java-runtime/legal。
+- [OpenComic AI 1.6.5](https://www.npmjs.com/package/opencomic-ai-bin/v/1.6.5) 提供 Windows 推理程序。[Upscayl NCNN 源码及子模块](https://github.com/ollm/upscayl-ncnn/tree/d4deb721ee31a313acbb810b1bbd4f437868da22) 和 [许可](https://github.com/ollm/upscayl-ncnn/blob/d4deb721ee31a313acbb810b1bbd4f437868da22/LICENSE) 单独适用。OpenComic AI 模型由 Oleguer Llopart Mora 提供，© 2025，使用 CC BY 4.0。本版原样使用 [指定版本的模型权重](https://github.com/ollm/opencomic-ai-models/tree/d4b4d4e37c7733427a1a8b826d16394703f9a262/models)。
+- [Python 3.14.11](https://www.python.org/downloads/release/python-31411/)、[EPUBCheck 5.4.0](https://github.com/w3c/epubcheck)、[OpenCV Python](https://github.com/opencv/opencv-python) 和 [WebView2 SDK 1.0.3537.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50) 分别适用随包许可。其余组件见 [第三方说明](../THIRD_PARTY.md) 和发行包附带的许可文件。

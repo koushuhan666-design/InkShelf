@@ -14,6 +14,7 @@ def permitted(name):
         return False
     if name in allowed or path.suffix=='.md' and len(path.parts)==1:
         return True
+    if name=='.github/workflows/windows-preview.yml':return True
     if path.parts[0] in {'docs','.github'}:
         return path.suffix=='.md'
     if path.parts[0]=='windows':
