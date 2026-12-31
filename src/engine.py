@@ -384,6 +384,26 @@ def publish(out,pages,key,title,rtl,with_pdf=False):
 def validate(path):
     import jdk4py,epubcheck
     jar=Path(epubcheck.__file__).parent/'epubcheck.jar'
-    r=desktop.command([str(jdk4py.JAVA_HOME/('bin/java.exe' if desktop.WINDOWS else 'bin/java')),'-jar',str(jar),str(path)],capture_output=True,text=True,timeout=600)
+    java=str(jdk4py.JAVA_HOME/('bin/java.exe' if desktop.WINDOWS else 'bin/java'))
+    if desktop.WINDOWS:
+        # Windows java.exe can replace non-ANSI argument characters with '?'.
+        # Keep the original untouched. Launch from a private directory using
+        # Unicode CreateProcessW and only ASCII arguments for the checker.
+        import os, shutil, tempfile
+        with tempfile.TemporaryDirectory(prefix='ink-check-') as tmp:
+            stage=Path(tmp)
+            target=stage/'book.epub'
+            try:os.link(path,target)
+            except OSError:shutil.copyfile(path,target)
+            check=str(jar)
+            if not check.isascii():
+                try:check=os.path.relpath(jar,stage)
+                except ValueError:pass
+                if not check.isascii():
+                    shutil.copytree(jar.parent,stage/'checker')
+                    check='checker/epubcheck.jar'
+            r=desktop.command([java,'-jar',check,target.name],cwd=stage,capture_output=True,text=True,timeout=600)
+    else:
+        r=desktop.command([java,'-jar',str(jar),str(path)],capture_output=True,text=True,timeout=600)
     if r.returncode:raise ValueError((r.stderr+r.stdout)[:700])
     return r.stdout[-220:]

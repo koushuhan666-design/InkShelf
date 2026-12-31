@@ -61,4 +61,4 @@ cd "$env:LOCALAPPDATA\Programs\InkShelf\WindowsPreview"
 python windows/build.py
 ~~~
 
-Windows 版使用 Microsoft WebView2 SDK 1.0.3537.50、Python 3.14.11 嵌入式运行时、PyMuPDF 1.27.2.3、OpenComic 的 Windows x64 推理程序与 V4 去纹及 V3 超分模型。具体依赖见 wheels.json 和构建脚本。上游许可见 WebView2-LICENSE.txt、WebView2-NOTICE.txt、python/LICENSE.txt、app/packages 下各发行包的许可文件、app/opencomic 和 THIRD_PARTY.md。源码按 AGPL-3.0-only 提供。当前测试安装包供本地验证，未作为 GitHub 正式版发布。
+Windows 版使用 Microsoft WebView2 SDK 1.0.3537.50、Python 3.14.11 嵌入式运行时、PyMuPDF 1.27.2.3、OpenComic 的 Windows x64 推理程序与 V4 去纹及 V3 超分模型。具体依赖见 wheels.json 和构建脚本。上游许可见 WebView2-LICENSE.txt、WebView2-NOTICE.txt、python/LICENSE.txt、app/packages 下各发行包的许可文件、app/opencomic 和 THIRD_PARTY.md。源码按 AGPL-3.0-only 提供。安装包以预览版提供，尚未完成 Windows 桌面实机验收。
