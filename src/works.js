@@ -101,6 +101,7 @@ function drawWorks(){
   const title=node('span','bookname',w.name),hint=node('span','chapterCount',w.countText);
   const line=node('span','row');line.append(title,hint);
   let sub=w.stamp?'读至 '+(n>1?'第 '+(w.resume.index+1)+' '+w.unit+' · ':'')+'第 '+w.resume.b.read+' 页':w.demo?'墨架试读集':w.author||[...new Set(w.books.map(x=>x.format))].join(' / ')+' · '+w.episodes.reduce((sum,e)=>sum+e.end-e.start+1,0)+' 页';
+  if(importedResults.has(b.id))sub=lookupLabel(w)+' · '+sub;
   info.append(line,node('small','',sub));info.title=w.name+' · 查看作品详情';info.onclick=()=>enterWork(b);
   card.append(wrap,info);row.append(card)
  }
@@ -132,7 +133,7 @@ function drawDetail(w){
  const ep=w.resume;
  $('resume').textContent=(w.stamp?'继续阅读':'开始阅读')+(N>1?'　'+'第 '+(ep.index+1)+' '+w.unit:'')+(w.stamp?' · P'+ep.b.read:'');
  $('resume').onclick=()=>playEpisode(w,ep);$('resume').disabled=!loc(ep.b).online;
- $('append').hidden=!!w.demo;
+ $('append').hidden=!!w.demo;$('lookupWork').textContent=lookupLabel(w);
  $('countChapters').textContent=N+' '+w.unit;$('reverse').textContent=descending?'↓ 倒序':'↑ 正序';$('reverse').hidden=N<=1;
  $('batches').replaceChildren();batch=Math.min(batch,Math.floor((N-1)/50));
  if(N>50)for(let i=0;i<N;i+=50){
@@ -198,9 +199,8 @@ $('homeBack').onclick=leaveWork;$('append').onclick=beginImport;
 $('reverse').onclick=()=>{descending=!descending;batch=0;drawDetail(activeWork())};
 $('describe').onclick=()=>{
  const w=activeWork();
- $('metadataSearch').open=false;$('metadataQuery').value=w.private?'':w.name;
- $('metadataMatches').replaceChildren();$('metadataStatus').textContent='';
- $('metadataPrivacy').textContent='点搜索只向 Bangumi 发送搜索词。'+(w.demo?'':'另选本地 AI 时，仅将本章第一页交给本机模型识别。');
+ resetLookup();$('metadataSearch').open=false;$('metadataQuery').value=w.name.trim().slice(0,80);
+ $('metadataPrivacy').textContent=(w.private?'秘密书架 · ':'')+'联网时只向 Bangumi 提交上方搜索词，可先修改。';
  $('metaName').value=w.name;$('metaAuthor').value=w.author;$('metaSummary').value=w.summary;
  $('metaCover').replaceChildren(...w.books.map(b=>new Option(b.title+' · '+b.format,b.id)));$('metaCover').value=w.cover.id;modal('describeBox')
 };
@@ -209,7 +209,7 @@ $('saveMeta').onclick=async()=>{
  if(!name)return notify('请填写作品名');
  if(name!==w.name&&workList.some(x=>x!==w&&x.demo===w.demo&&x.name===name)&&!confirm('已有同名作品，确认将这些章节合并？'))return;
  await api('describe/'+w.cover.id,{ids:w.books.map(b=>b.id),name,author:$('metaAuthor').value,summary:$('metaSummary').value,cover:$('metaCover').value});
- $('describeBox').close();await refresh()
+ importedResults.delete(w.cover.id);$('describeBox').close();await refresh()
 };
 
 const chosenEpisodes=new Set();
@@ -356,62 +356,208 @@ $('submitCollection').onclick=async()=>{
  }
 };
 
-let catalogueRev=0;
-$('describeBox').addEventListener('close',()=>{
- catalogueRev++;$('metadataMatches').replaceChildren();$('metadataQuery').value='';$('lookup').disabled=false
-});
-$('metadataQuery').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('lookup').click()}};
-async function firstTitle(rev){
- const w=activeWork(),b=w?.books.find(x=>x.id===$('metaCover').value);
- if(!b||b.demo||rev!==catalogueRev||!$('describeBox').open)return;
- const status=$('metadataStatus'),results=$('metadataMatches');
- $('lookup').disabled=true;results.replaceChildren();status.textContent='正在用本地 AI 识别第一页的书名…';
+let visionRev=0,autoQueries={sfw:false,nsfw:false};
+function showLookupState(enabled){
+ $('lookupSummary').textContent=enabled?'优先联网 · 本地 AI 备选已开启':'优先联网 · 本地 AI 已关闭'
+}
+function updateImportQuery(){
+ const priv=$('importMode').value==='nsfw';
+ $('importOnline').checked=autoQueries[priv?'nsfw':'sfw'];
+ $('importOnlineText').textContent=priv?'自动联网查询，将秘密书架的书名或编号发送给 Bangumi':'自动联网查询，将书名或编号发送给 Bangumi'
+}
+$('importMode').onchange=updateImportQuery;
+function aiState(message,error=false){
+ $('aiState').textContent=message;$('aiState').dataset.error=String(error)
+}
+function aiSummary(){
+ aiState($('useVision').checked&&$('aiModel').value.trim()?'已选择本地 AI。联网有结果时不读取图片。':'仅联网查询，不调用本地 AI。')
+}
+async function lookupSettings(){
+ const seq=++visionRev,from=$('describeBox').open?$('describeBox'):$('preferenceBox');
+ const opts=await api('vision-settings');
+ if(seq!==visionRev||!from.open)return;
+ $('autoSfw').checked=opts.autoSfw;$('autoNsfw').checked=opts.autoNsfw;
+ $('useVision').checked=opts.enabled;$('aiPort').value=opts.port;$('aiModel').value=opts.model;
+ $('visionModels').hidden=true;$('visionModels').replaceChildren();$('listVision').disabled=false;
+ $('aiGuide').hidden=true;$('aiExplain').setAttribute('aria-expanded','false');
+ aiSummary();modal('lookupBox');$('lookupBox').scrollTop=0
+}
+$('openLookup').onclick=lookupSettings;
+$('lookupBox').onclose=()=>{visionRev++;$('aiModel').value='';$('visionModels').replaceChildren()};
+$('aiExplain').onclick=()=>{$('aiGuide').hidden=!$('aiGuide').hidden;$('aiExplain').setAttribute('aria-expanded',String(!$('aiGuide').hidden))};
+$('aiPort').oninput=()=>{
+ visionRev++;$('listVision').disabled=false;$('visionModels').hidden=true;$('visionModels').replaceChildren();
+ $('aiModel').value='';$('useVision').checked=false;aiSummary()
+};
+$('useVision').onchange=()=>{
+ if($('useVision').checked&&!$('aiModel').value.trim())aiState('请先读取模型或填写模型标识。留空保存会关闭本地 AI。');
+ else aiSummary()
+};
+$('aiModel').oninput=()=>{$('useVision').checked=!!$('aiModel').value.trim();aiSummary()};
+$('visionModels').onchange=()=>{$('aiModel').value=$('visionModels').value;$('aiModel').oninput()};
+function aiPort(){return $('aiPort').value===''?1234:Number($('aiPort').value)}
+$('listVision').onclick=async()=>{
+ const seq=++visionRev;
+ $('listVision').disabled=true;$('visionModels').hidden=true;aiState('正在读取本机模型列表，不发送图片…');
  try{
-  let grant;
+  const {models}=await api('vision-models',{port:aiPort()});
+  if(seq!==visionRev||!$('lookupBox').open)return;
+  if(!models.length)return aiState('已连接，但模型列表为空。请先加载视觉模型。',true);
+  $('visionModels').replaceChildren(new Option('选择本机视觉模型',''),...models.map(m=>new Option(m,m)));
+  $('visionModels').hidden=false;
+  aiState('读取到 '+models.length+' 个模型。请选择支持图片输入的本机模型。')
+ }catch(e){if(seq===visionRev)aiState(e.message,true)}
+ finally{if(seq===visionRev)$('listVision').disabled=false}
+};
+$('saveLookup').onclick=async()=>{
+ const model=$('aiModel').value.trim(),enabled=$('useVision').checked&&!!model;
+ const data={enabled,model,port:aiPort(),autoSfw:$('autoSfw').checked,autoNsfw:$('autoNsfw').checked};
+ if(!model&&(!Number.isInteger(data.port)||data.port<1024||data.port>65535))data.port=1234;
+ $('saveLookup').disabled=true;
+ try{
+  await api('vision-settings',data);
+  autoQueries={sfw:data.autoSfw,nsfw:data.autoNsfw};showLookupState(enabled);
+  $('lookupBox').close();notify(enabled?'已保存，优先联网，查不到再用本地 AI':'已保存，仅联网查询')
+ }catch(e){aiState(e.message,true)}
+ finally{$('saveLookup').disabled=false}
+};
+
+let catalogueRev=0,activeLookup=null;
+const importedResults=new Map(),queuedImports={sfw:new Set(),nsfw:new Set()};
+let lookupQueue=Promise.resolve();
+function discardLookups(){
+ catalogueRev++;activeLookup=null;importedResults.clear();lookupQueue=Promise.resolve();
+ for(const id of ['metaName','metaAuthor','metaSummary','metadataQuery'])$(id).value='';
+ $('metaCover').replaceChildren();$('metadataMatches').replaceChildren();$('metadataStatus').textContent=''
+}
+function lookupLabel(w){
+ const result=importedResults.get(w.cover.id);
+ return !result?'联网查资料':result.pending?'查询中…':result.items?.length?'核对资料':result.failed?'查询失败 · 查看':'未查到 · 查看'
+}
+async function queryTitles(b,query,valid,progress,localOnly=false){
+ let reason='未查到匹配作品。',failed=false;
+ if(!localOnly){
+  progress('正在联网查询 Bangumi…');
   try{
-   if(b.private)grant=await api('unlock/'+b.id,{});
-   if(rev!==catalogueRev||!$('describeBox').open)return;
-   const item=await api('first-title/'+b.id+(grant?'?token='+grant.token:''),{unmatched:true});
-   if(rev!==catalogueRev||!$('describeBox').open||$('metaCover').value!==b.id)return;
-   const btn=node('button','metadataMatch');
-   btn.append(node('b','',item.name),node('small','',item.original));
-   btn.onclick=()=>{$('metaName').value=item.name;$('metadataSearch').open=false;notify('仅填入书名，核对后保存')};
-   results.append(btn);status.textContent='本地 AI 识别结果，点击填入书名。'
-  }finally{if(grant)api('lock',{[b.id]:grant.token}).catch(()=>{})}
- }catch(e){if(rev===catalogueRev)status.textContent=e.message}
- finally{if(rev===catalogueRev)$('lookup').disabled=false}
-}
-function offerFirstTitle(rev,label){
- if(activeWork()?.demo||rev!==catalogueRev)return;
- const btn=node('button','text',label);btn.onclick=()=>firstTitle(rev);
- $('metadataMatches').append(btn)
-}
-$('metaCover').onchange=()=>{catalogueRev++;$('metadataMatches').replaceChildren();$('metadataStatus').textContent='';$('lookup').disabled=false};
-$('lookup').onclick=async()=>{
- const query=$('metadataQuery').value.trim();
- if(!query)return notify('请先输入漫画名');
- const rev=++catalogueRev,results=$('metadataMatches'),status=$('metadataStatus');
- results.replaceChildren();$('lookup').disabled=true;status.textContent='正在查询 Bangumi…';
+   const {items}=await api('catalogue',{query,private:!!b.private});
+   if(!valid())return;
+   if(items.length)return {items,network:true,message:'找到 '+items.length+' 条候选资料。点击填入，核对后再保存。'}
+  }catch(e){reason='联网查询失败，请检查网络或稍后重试。';failed=true}
+ }else reason='联网结果不匹配。';
+ if(!valid())return;
+ if(b.demo)return {items:[],failed,message:reason};
+ let conf;
+ try{conf=await api('vision-settings')}catch(e){return {items:[],failed:true,message:reason+' 无法读取检索设置。',settings:true}}
+ if(!valid())return;
+ if(!conf.enabled||!conf.model)return {items:[],failed,message:reason+' 可改用原名、简称或编号重试，也可以手动填写。'};
+ progress(reason+' 正在用本地 AI 查验第一页…');
+ let grant;
  try{
-  const {items}=await api('catalogue',{query,private:mode==='nsfw'});
-  if(rev!==catalogueRev||!$('describeBox').open)return;
-  if(!items.length&&!activeWork()?.demo){status.textContent='未查到匹配作品。';offerFirstTitle(rev,'用本地 AI 识别第一页书名');return}
-  status.textContent=items.length?'点击条目填入资料，核对后点「保存资料」。':'没有匹配的公开漫画条目，试试原名或简称。';
-  for(const item of items){
-   const btn=node('button','metadataMatch');
-   const title=node('b','',item.name),detail=node('small','',[item.original!==item.name?item.original:'',item.author,item.year].filter(Boolean).join(' · '));
-   btn.append(title,detail,node('span','',item.summary.slice(0,74)));
-   btn.onclick=()=>{
-    $('metaName').value=item.name;
-    if(item.author)$('metaAuthor').value=item.author;
-    if(item.summary)$('metaSummary').value=item.summary;
-    $('metadataSearch').open=false;notify('已填入可用资料，请核对后保存')
-   };
-   results.append(btn)
-  }
-  if(items.length)offerFirstTitle(rev,'都不匹配，用本地 AI 识别第一页书名')
- }catch(e){if(rev===catalogueRev){status.textContent=e.message;offerFirstTitle(rev,'用本地 AI 识别第一页书名')}}
- finally{if(rev===catalogueRev)$('lookup').disabled=false}
+  if(b.private)grant=await api('unlock/'+b.id,{});
+  if(!valid())return;
+  const item=await api('first-title/'+b.id+(grant?'?token='+grant.token:''),{unmatched:true,fallback:true});
+  if(!valid())return;
+  return {items:[item],message:reason+' 本地 AI 提供了简体中文书名建议，请对照原题核实。'}
+ }catch(e){
+  return {items:[],failed:true,settings:true,message:reason+'\n本地 AI 查验失败，原书名已保留。'+e.message}
+ }finally{
+  if(grant)api('lock',{[b.id]:grant.token}).catch(()=>{})
+ }
+}
+function enqueueImports(ids,target){
+ for(const id of ids)queuedImports[target].add(id);
+ processImports()
+}
+function processImports(){
+ const pending=queuedImports[mode];
+ if(!pending.size)return;
+ const generation=rev;
+ for(const w of workList){
+  const ids=w.books.filter(b=>pending.has(b.id)).map(b=>b.id);
+  if(!ids.length||w.demo)continue;
+  for(const id of ids)pending.delete(id);
+  const b=w.cover,key=b.id,query=w.name.trim().slice(0,80);
+  if(!query||importedResults.has(key))continue;
+  const record={pending:true,query,message:'等待联网查询…'};
+  importedResults.set(key,record);
+  const valid=()=>generation===rev&&importedResults.get(key)===record&&workList.some(x=>x.cover.id===key&&x.name===w.name);
+  const update=()=>{
+   if(!valid())return;
+   if(activeLookup===record&&$('describeBox').open)presentLookup(record,catalogueRev);
+   if(activeWork()?.cover.id===key)$('lookupWork').textContent=lookupLabel(w)
+  };
+  lookupQueue=lookupQueue.then(async()=>{
+   if(!valid())return;
+   const response=await queryTitles(b,query,valid,message=>{record.message=message;update()});
+   if(!valid()||!response)return;
+   Object.assign(record,response,{pending:false});update();
+   if(!workId&&!document.querySelector('dialog[open]'))drawWorks();
+   if(record.failed&&!document.querySelector('dialog[open]'))notify(record.message)
+  }).catch(()=>{if(valid()){record.pending=false;record.failed=true;record.message='查询失败，原书名已保留。';update()}})
+ }
+}
+function resetLookup(){
+ catalogueRev++;activeLookup=null;$('metadataMatches').replaceChildren();$('metadataStatus').textContent='';$('lookup').disabled=false
+}
+$('describeBox').addEventListener('close',()=>{
+ resetLookup();
+ for(const id of ['metaName','metaAuthor','metaSummary','metadataQuery'])$(id).value='';
+ $('metaCover').replaceChildren()
+});
+$('metaCover').onchange=resetLookup;
+$('metadataQuery').oninput=resetLookup;
+$('metadataQuery').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('lookup').click()}};
+function presentLookup(record,seq){
+ if(seq!==catalogueRev||!$('describeBox').open)return;
+ const results=$('metadataMatches');
+ results.replaceChildren();results.scrollTop=0;$('metadataStatus').textContent=record.message;
+ $('lookup').disabled=!!record.pending;
+ if(record.pending)return;
+ for(const item of record.items){
+  const btn=node('button','metadataMatch');
+  const detail=record.network?[item.original!==item.name?item.original:'',item.author,item.year].filter(Boolean).join(' · '):'原题　'+item.original;
+  btn.append(node('b','',item.name),node('small','',detail));
+  if(item.summary)btn.append(node('span','',item.summary.slice(0,74)));
+  btn.onclick=()=>{
+   if(seq!==catalogueRev||!$('describeBox').open)return;
+   $('metaName').value=item.name;
+   if(record.network&&item.author)$('metaAuthor').value=item.author;
+   if(record.network&&item.summary)$('metaSummary').value=item.summary;
+   $('metadataSearch').open=false;notify(record.network?'已填入可用资料，请核对后保存':'只填入了书名，请核对后保存')
+  };
+  results.append(btn)
+ }
+ if(record.network&&!activeWork()?.demo){
+  api('vision-settings').then(conf=>{
+   if(seq!==catalogueRev||!$('describeBox').open||!conf.enabled||!conf.model)return;
+   const alt=node('button','text','都不匹配，用本地 AI 查验第一页');
+   alt.onclick=()=>runLookup(true);results.append(alt)
+  }).catch(()=>{})
+ }
+ if(!record.items.length){
+  const retry=node('button','text','重新联网查询');retry.onclick=()=>runLookup();results.append(retry);
+  if(record.settings){const settings=node('button','text','检查设置');settings.onclick=lookupSettings;results.append(settings)}
+ }
+}
+async function runLookup(localOnly=false){
+ const w=activeWork(),b=w?.books.find(x=>x.id===$('metaCover').value),query=$('metadataQuery').value.trim();
+ if(!b||!$('describeBox').open)return;
+ if(!query)return notify('请先填写书名或编号。');
+ resetLookup();
+ const seq=catalogueRev,valid=()=>seq===catalogueRev&&$('describeBox').open&&$('metaCover').value===b.id;
+ $('lookup').disabled=true;
+ try{
+  const result=await queryTitles(b,query,valid,message=>{if(valid())$('metadataStatus').textContent=message});
+  if(valid()&&result)presentLookup(result,seq)
+ }finally{if(valid())$('lookup').disabled=false}
+}
+$('lookup').onclick=()=>runLookup();
+$('lookupWork').onclick=()=>{
+ const w=activeWork();if(!w)return;
+ $('describe').click();$('metadataSearch').open=true;
+ const record=importedResults.get(w.cover.id);
+ if(record){activeLookup=record;$('metadataQuery').value=record.query;presentLookup(record,catalogueRev)}
+ else runLookup()
 };
 
 let fileProof=null,proofJob=null,proofSeq=0;

@@ -25,7 +25,7 @@
 <article class="hero"><div id="workArt"></div><div class="description">
 <div class="row"><h1 id="workTitle"></h1><button class="plain spacer" id="describe">编辑资料</button></div>
 <div id="author"></div><div class="row" id="facts"></div><p id="summary"></p>
-<div class="row heroActions"><button class="primary" id="resume"></button><button id="append">＋ 添加章节</button></div>
+<div class="row heroActions"><button class="primary" id="resume"></button><button id="append">＋ 添加章节</button><button id="lookupWork" title="用当前作品名或编号搜索 Bangumi">联网查资料</button></div>
 </div></article>
 <article class="chapterArea">
 <div class="row chapterHeading"><h2>章节列表</h2><span id="countChapters"></span><button class="plain" id="reverse"></button>
@@ -51,7 +51,7 @@
 <dialog id="actionsBox"><div class="row"><h2 id="chapterName"></h2><button class="exit spacer" aria-label="关闭">×</button></div><div id="formats"></div><label id="pairChoice">合并为同一话的不同版本<select id="pairTarget"></select></label><div class="row bottom"><button id="changeChapter">编辑章节</button><button class="primary spacer" id="makeChapter">制作 EPUB</button></div></dialog>
 <dialog id="describeBox"><div class="row"><h2>编辑作品资料</h2><button class="exit spacer" aria-label="关闭">×</button></div>
 <details id="metadataSearch"><summary>查找书名和简介</summary>
-<div class="row"><input type="search" id="metadataQuery" maxlength="80" placeholder="输入书名或编号" aria-label="漫画搜索词"><button id="lookup">搜索</button></div>
+<div class="row"><input type="search" id="metadataQuery" maxlength="80" placeholder="输入书名或编号" aria-label="漫画搜索词"><button id="lookup">联网搜索</button></div>
 <p id="metadataPrivacy"></p><p id="metadataStatus" role="status"></p><div id="metadataMatches"></div></details>
 <label>作品名<input id="metaName" maxlength="80"></label><label>作者<input id="metaAuthor" maxlength="100" placeholder="选填"></label>
 <label>作品简介<textarea id="metaSummary" rows="4" maxlength="1200" placeholder="填写作品简介"></textarea></label>
@@ -65,8 +65,28 @@
 <button class="primary spacer" id="viewLibraryKey"><i data-icon="eye"></i>查看密钥</button></div>
 <p>通过 Mac 身份验证后显示 30 秒。请勿分享密钥。换机前请同时保留原钥匙串、加密索引和书库文件。</p>
 </section>
+<button class="prefRow" id="openLookup"><i data-icon="search"></i><span><b>资料检索</b><small id="lookupSummary">优先联网查询 · 本地 AI 可选</small></span><i aria-hidden="true">›</i></button>
 <button class="prefRow" id="openMail"><i data-icon="mail"></i><span><b>发送设置</b><small>发件邮箱、授权码和 Kindle 收件地址</small></span><i class="spacer" aria-hidden="true">›</i></button>
 <button class="prefRow" id="openStorage"><i data-icon="drive"></i><span><b>存储位置</b><small>管理本机书库、硬盘和网盘</small></span><i class="spacer" aria-hidden="true">›</i></button>
+</dialog>
+<dialog id="lookupBox" aria-labelledby="lookupHeading">
+<div class="row"><h2 id="lookupHeading">资料检索</h2><button class="exit spacer" aria-label="关闭检索设置">×</button></div>
+<h3>优先联网查询</h3>
+<p>在作品详情点「联网查资料」，自动用作品名或编号搜索 Bangumi。只提交搜索词，不上传漫画或封面。</p>
+<label class="row"><input type="checkbox" id="autoSfw">普通书架导入后自动查询</label>
+<label class="row"><input type="checkbox" id="autoNsfw">秘密书架导入后自动查询</label>
+<p>开启后，对应书架的新书名或编号会提交给 Bangumi，包括秘密书架的文字。候选资料需核对后保存。</p>
+<div class="row visionHead"><h3>本地 AI 备选</h3><button class="text" id="aiExplain" aria-label="如何接入本地 AI" aria-expanded="false" aria-controls="aiGuide">?</button><label class="row spacer"><input type="checkbox" id="useVision" role="switch">启用</label></div>
+<p id="aiGuide" hidden>先在本机启动兼容 OpenAI 接口的服务，加载支持看图的模型。LM Studio 常用 1234，Ollama 常用 11434。输入端口后点「读取模型」，选取本地视觉模型。需要 /v1/models 和 /v1/chat/completions，无需填云端密钥。读取列表不发送图片，也无法验证模型是否支持看图。</p>
+<div class="visionConfig">
+<div class="row"><label for="aiPort">本机端口</label><code>127.0.0.1</code><input type="number" id="aiPort" min="1024" max="65535" placeholder="1234"><button id="listVision">读取模型</button></div>
+<label for="aiModel">视觉模型标识（选填）</label>
+<input type="text" id="aiModel" maxlength="200" autocomplete="off" spellcheck="false" placeholder="留空只联网，不调用 AI">
+<select id="visionModels" aria-label="已读取的本机模型" hidden></select>
+</div>
+<p id="aiNotice">开启并保存后，两个书架联网无结果或网络异常时，自动把所选章节第一页交给本机模型查验书名。请只选可信、不会向云端转发的本地模型。</p>
+<p role="status" id="aiState"></p>
+<div class="row bottom"><button class="exit">取消</button><button class="primary spacer" id="saveLookup">保存设置</button></div>
 </dialog>
 <dialog id="mailBox" aria-labelledby="mailHeading">
 <div class="row"><h2 id="mailHeading">发送设置</h2><button class="exit spacer" aria-label="关闭发送设置">×</button></div>
@@ -115,6 +135,7 @@
 <p id="pdfHint"></p><div id="pdfList"></div></div>
 <label>内容分类<select id="importMode"><option value="sfw">普通书架</option><option value="nsfw">秘密书架 · 加密保存并模糊封面</option></select></label>
 <p>按你的选择分类，不自动识别。批量导入使用同一分类。</p>
+<label id="autoQueryLine" class="row"><input type="checkbox" id="importOnline"><span id="importOnlineText"></span></label>
 <div class="where" id="importPath"></div>
 <div class="row bottom"><button id="importChange" class="text">更改存储位置</button><button id="submit" class="primary spacer">确认导入</button></div>
 </dialog>

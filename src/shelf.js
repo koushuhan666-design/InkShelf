@@ -38,7 +38,7 @@ function conceal(){
 }
 function setMode(m){
  if(uploading&&m!=='sfw')return;
- closeHistory();workList=[];clearCovers();chosenEpisodes.clear();workId=null;$('home').hidden=false;$('workView').hidden=true;$('workArt').replaceChildren();$('episodes').replaceChildren();rev++;conceal();document.querySelectorAll('dialog[open]').forEach(b=>b.close());
+ discardLookups();closeHistory();workList=[];clearCovers();chosenEpisodes.clear();workId=null;$('home').hidden=false;$('workView').hidden=true;$('workArt').replaceChildren();$('episodes').replaceChildren();rev++;conceal();document.querySelectorAll('dialog[open]').forEach(b=>b.close());
  $('workNames').replaceChildren();$('fileLinks').replaceChildren();$('archiveList').replaceChildren();
  $('workTitle').textContent=$('author').textContent=$('summary').textContent=$('crumb').textContent='';
  $('grid').replaceChildren();$('toast').hidden=true;books=[];mode=m;$('search').value='';files=[];
@@ -66,8 +66,9 @@ async function refresh(){
  const seq=++refreshId;
  let v=await api('books?mode='+mode);if(seq!==refreshId)return;
  const changed=JSON.stringify([v.books,v.locations,v.demos])!==JSON.stringify([books,roots,demos]);
- books=v.books;roots=v.locations;demos=v.demos;
+ books=v.books;roots=v.locations;demos=v.demos;autoQueries=v.autoQueries||autoQueries;showLookupState(v.visionEnabled);
  if(changed||(!workId&&!$('grid').children.length))draw();
+ processImports();
  if(current){current=books.find(b=>b.id===current.id);if(!current)$('details').close();else if(changed)buildInfo()}
  if($('importBox').open)showDest()
 }
@@ -110,7 +111,7 @@ function beginImport(){
  clearCovers();
  $('pdfOptions').hidden=true;$('pdfMode').value='auto';$('pdfVolume').value='';$('importSeries').disabled=false;
  files=[];$('files').value='';$('importName').value='';$('importSeries').value=activeWork()?.name||'';$('single').hidden=true;
- $('pick').querySelector('b').textContent='选择或拖入漫画';$('importMode').value=mode;
+ $('pick').querySelector('b').textContent='选择或拖入漫画';$('importMode').value=mode;updateImportQuery();
  showDest();modal('importBox')
 }
 function accept(list){
@@ -126,7 +127,7 @@ document.ondrop=e=>{e.preventDefault();document.body.classList.remove('drag');if
 $('importBox').oncancel=e=>{if(uploading)e.preventDefault()};
 $('submit').onclick=async()=>{
  if(uploading||!files.length)return;
- const requestRev=rev,d=new FormData(),target=$('importMode').value;
+ const requestRev=rev,d=new FormData(),target=$('importMode').value,online=$('importOnline').checked;
  for(const f of files)d.append('books',f);
  if(!$('pdfOptions').hidden){d.append('pdfMode',$('pdfMode').value);d.append('volume',$('pdfVolume').value)}
  if(($('pdfOptions').hidden||$('pdfMode').value!=='apart')&&activeWork()&&activeWork().books.length===1&&!activeWork().demo&&!activeWork().cover.series&&$('importSeries').value.trim()===activeWork().name&&target===mode)d.append('attach',activeWork().cover.id);
@@ -136,7 +137,7 @@ $('submit').onclick=async()=>{
  try{
   const r=await api('import',d);
   if(requestRev!==rev){await refresh();return}
-  if(r.ids.length){files=[];$('files').value='';$('importBox').close();$('search').value='';await refresh();draw()}
+  if(r.ids.length){files=[];$('files').value='';$('importBox').close();$('search').value='';await refresh();draw();if(online&&requestRev===rev)enqueueImports(r.ids,target)}
   const report='已导入 '+r.ids.length+' 个文件'+(r.paired?'，其中 '+r.paired+' 个已归入同一话的不同版本':'');
   if(requestRev!==rev)return;
   if(target==='nsfw'&&mode!=='nsfw')return notify(report+' · 秘密书架，未导入 '+r.failed.length+' 个文件');

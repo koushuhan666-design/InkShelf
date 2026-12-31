@@ -264,6 +264,48 @@ def readerjs():return send_file(ROOT/'reader.js')
 def js():return send_file(ROOT/'shelf.js')
 @route('works.js')
 def worksjs():return send_file(ROOT/'works.js')
+def vision_port(value):
+    if type(value) is not int or not 1024<=value<=65535 or value==port:
+        raise Problem('请选择本机模型服务的端口，范围 1024 到 65535。')
+    return value
+
+def vision_config(data):
+    if not isinstance(data,dict) or type(data.get('enabled')) is not bool:raise Problem('请核对本地 AI 设置。')
+    model=data.get('model','')
+    if not isinstance(model,str) or len(model)>200 or (model and not model.isprintable()):raise Problem('请检查模型标识。')
+    return dict(enabled=data['enabled'] and bool(model.strip()),port=vision_port(data.get('port',1234)),model=model.strip(),
+                autoSfw=data.get('autoSfw') is True,autoNsfw=data.get('autoNsfw') is True)
+
+def vision_preferences():
+    try:return vision_config(json.loads((HOME/'vision.json').read_text()))
+    except Exception:return dict(enabled=False,autoSfw=False,autoNsfw=False,port=1234,model='')
+
+@route('vision-settings')
+def vision_settings():
+    return vision_preferences()
+
+@route('vision-settings','POST')
+def vision_save():
+    if request.content_length is None or request.content_length>2048:abort(400)
+    data=vision_config(request.json)
+    with changes:
+        with tempfile.NamedTemporaryFile('w',dir=HOME,delete=False) as f:
+            json.dump(data,f)
+        try:os.replace(f.name,HOME/'vision.json')
+        finally:Path(f.name).unlink(missing_ok=True)
+    return dict(ok=True)
+
+@route('vision-models','POST')
+def vision_models():
+    import cover_vlm
+    if not isinstance(request.json,dict):abort(400)
+    selected=vision_port(request.json.get('port'))
+    try:
+        with cover_vlm.session() as s:
+            models=cover_vlm.models(s,selected)
+    except Exception:raise Problem('无法读取本机模型列表。请检查服务是否启动、端口和 /v1/models 接口。')
+    return dict(models=models)
+
 @route('catalogue','POST')
 def catalogue():
     query=check_name(request.json.get('query'))[:80]
@@ -274,13 +316,16 @@ def catalogue():
 def first_title(i):
     import cover_vlm
     b=access(i)
-    if b['demo'] or request.json.get('unmatched') is not True:abort(400)
+    if b['demo'] or request.json.get('unmatched') is not True or request.json.get('fallback') is not True:abort(400)
+    conf=vision_preferences()
+    if not conf['enabled']:raise Problem('本地 AI 未启用，仍可联网查询或手动编辑。')
     src=folder(b)/b['source']
     if not src.is_file() or src.is_symlink():raise Problem('无法读取选中章节的第一页。')
     try:
-        result=cover_vlm.recognize(reader.render(src,1))
+        result=cover_vlm.recognize(reader.render(src,1),port=conf['port'],model=conf['model'])
     except Exception:
         raise Problem('本地 AI 无法读取第一页，已保留原书名。')
+    if not allowed(book(i)) or conf!=vision_preferences():abort(403)
     if not result.get('verified'):
         raise Problem(result.get('reason') or '无法确认第一页标题，已保留原书名。')
     return dict(name=check_name(result['title'])[:80],original=result.get('original_title','')[:100])
@@ -353,7 +398,8 @@ def books():
         r['stamp']=pos.get('stamp',0)
     locs=sql('select * from locations order by rowid')
     for x in locs:x['online']=ishere(x)
-    return dict(books=rows,locations=locs,demos=demos)
+    opts=vision_preferences()
+    return dict(books=rows,locations=locs,demos=demos,visionEnabled=opts['enabled'],autoQueries=dict(sfw=opts['autoSfw'],nsfw=opts['autoNsfw']))
 @route('prefs','POST')
 def prefs():
     sql('update prefs set demos=?',int(request.json.get('demos') is True));return dict(ok=True)
