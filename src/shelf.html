@@ -10,7 +10,16 @@
 <section id="recentPanel" aria-label="最近阅读" hidden><h3>最近阅读</h3><div id="recentList"></div></section>
 </div>
 <button id="appPreferences" aria-label="设置" title="设置 (⌘,)" aria-haspopup="dialog" aria-controls="preferenceBox"><i data-icon="gear"></i></button></div></header>
-<main id="home" class="shell">
+<div id="workMenu" role="menu" aria-label="作品操作" hidden></div>
+<dialog id="memberBox" aria-labelledby="pickTitle">
+<div class="row"><h2 id="pickTitle">管理文件</h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<label>书架文件<select id="pickMember"></select></label>
+<p id="memberNote"></p>
+<p id="pickWarning">移出后会删除这份文件的书架记录，磁盘文件仍保留。没有回收站，加密文件和相关合订本可能无法再打开。请先保留原件和书库备份。</p>
+<div class="row bottom"><button class="exit">取消</button><button id="confirmMember" class="primary spacer">编辑文件</button></div>
+</dialog>
+<div id="srBar" class="srProgress" hidden><span role="status"></span><button class="text">停止</button><progress value="0" max="1"></progress></div>
+<main id="home"  class="shell">
 <div class="heading row"><h1 id="title">我的书架</h1><span id="number"></span><button class="plain" id="order" title="切换排序"><i data-icon="sort"></i><span>最近导入</span></button>
 <div class="search spacer"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索作品、作者或章节" aria-label="搜索作品、作者或章节"></div>
 <button id="direct" title="打开本地文件，不复制到书库 · ⌘O"><i data-icon="folder"></i>打开阅读</button>
@@ -31,11 +40,31 @@
 <div class="row chapterHeading"><h2>章节列表</h2><span id="countChapters"></span><button class="plain" id="reverse"></button>
 <div class="spacer row pickActions"><label class="row"><input type="checkbox" id="allChapters">全选</label>
 <span id="pickCount" aria-live="polite"></span>
-<button id="makePicked" disabled>制作 EPUB</button><button class="primary" id="sendPicked" disabled>制作并发送</button></div></div>
+<button id="srPicked" disabled title="将勾选的原稿提前超分，供阅读和制作复用">提前超分</button><button id="directOriginal" disabled>直接发送</button><button id="makePicked" disabled>制作 EPUB</button><button class="primary" id="sendPicked" disabled>制作并发送</button></div></div>
 <div id="jobMessage" role="status" hidden></div><div id="archiveList" hidden></div>
 <div id="batches" class="row"></div><div id="episodes"></div>
-<details id="workFiles" hidden><summary id="fileCount"></summary><div id="fileLinks"></div></details>
+
 </article></main>
+<dialog id="srBox" aria-labelledby="srHeading">
+<div class="row"><h2 id="srHeading">提前超分<small>（不制作 EPUB，不发送）</small></h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<h3 id="srTitle"></h3><p id="srTarget"></p>
+<label>本机模型<select id="srModel"><option value="anime">Anime4K 2×</option><option value="fast">OpenComic 2× · 快速</option><option value="balanced">OpenComic 2× · 均衡</option></select></label>
+<div id="srCheckBlock"><b id="srSummary" role="status"></b><small id="srSpace"></small></div>
+<p>先去网纹、保护线条，再超分。结果加密保存在这台 Mac，可边读边处理，退出墨架会暂停，已完成的页会保留。<span id="srDescription"></span></p>
+<div class="row bottom"><button class="exit">取消</button><button class="primary spacer" id="srSave" disabled>开始超分</button></div>
+</dialog>
+<dialog id="directBox"  aria-labelledby="directHeading">
+<div class="row"><h2 id="directHeading">发送现有 EPUB</h2><button class="exit spacer" id="exitDirect" aria-label="关闭发送窗口">×</button></div>
+<label id="directSource">发送版本<select id="directFile"></select></label><div id="directList"></div>
+<p id="directSize"></p>
+<p id="directNote" role="status"></p>
+<p id="directRecipient"></p>
+<button class="text" id="directSetup">发送设置</button>
+<label class="row"><input type="checkbox" id="directArchive">入库后自动加入 Kindle 收藏夹</label>
+<input id="directFolder" maxlength="80" aria-label="收藏夹名称" placeholder="收藏夹名称">
+<p id="directPrivacy" hidden>秘密书架 · 发送后邮箱和 Kindle 会保留可读副本。</p>
+<div class="row bottom"><button id="directCancel" class="exit">取消</button><button id="directConfirm" class="primary spacer" disabled>确认发送</button></div>
+</dialog>
 <dialog id="collectionBox">
 <div class="row"><h2 id="collectionHeading"></h2><button class="exit spacer" aria-label="关闭">×</button></div>
 <label>书名<input id="collectionTitle" maxlength="80"></label>
@@ -71,13 +100,13 @@
 </dialog>
 <dialog id="lookupBox" aria-labelledby="lookupHeading">
 <div class="row"><h2 id="lookupHeading">资料检索</h2><button class="exit spacer" aria-label="关闭检索设置">×</button></div>
-<h3>优先联网查询</h3>
+<h3>联网查询书名和简介</h3>
 <p>在作品详情点「联网查资料」，自动用作品名或编号搜索 Bangumi。只提交搜索词，不上传漫画或封面。</p>
-<label class="row"><input type="checkbox" id="autoSfw">普通书架导入后自动查询</label>
-<label class="row"><input type="checkbox" id="autoNsfw">秘密书架导入后自动查询</label>
+<label class="row"><input type="checkbox" id="autoSfw">普通书架 · 导入后联网查询</label>
+<label class="row"><input type="checkbox" id="autoNsfw">秘密书架 · 导入后联网查询</label>
 <p>开启后，对应书架的新书名或编号会提交给 Bangumi，包括秘密书架的文字。候选资料需核对后保存。</p>
-<div class="row visionHead"><h3>AI 备选</h3><button class="text" id="aiExplain" aria-label="如何接入识图服务" aria-expanded="false" aria-controls="aiGuide">?</button><label class="row spacer"><input type="checkbox" id="useVision" role="switch">启用</label></div>
-<p id="aiGuide" hidden>本地模式需要另装模型。先在本机、另一台电脑或 NAS 启动兼容 OpenAI 接口的服务，加载支持看图的模型。LM Studio 常用 1234，Ollama 常用 11434。同一台 Mac 保留 127.0.0.1，其他设备填局域网 IP。输入端口后点「读取模型」，选取本地视觉模型。需要 /v1/models 和 /v1/chat/completions，无需填云端密钥。读取列表不发送图片，也无法验证模型是否支持看图。<br><br>云端模式需要自己的 API 密钥。选择 OpenAI 或 DeepSeek 后核对模型标识。其他服务填写兼容 OpenAI 的 HTTPS 基础地址和支持图片输入的模型。墨架自动追加 /chat/completions，通过 Bearer 传递密钥。密钥按服务和地址分开保存在 Mac 钥匙串。切换服务不会删除旧密钥。</p>
+<div class="row visionHead"><h3>AI 识别书名</h3><button class="text" id="aiExplain" aria-label="如何接入识图服务" aria-expanded="false" aria-controls="aiGuide">?</button><label class="row spacer"><input type="checkbox" id="useVision" role="switch">启用</label></div>
+<p id="aiGuide" hidden>本机 LM Studio 使用 127.0.0.1 和端口 1234。进入设置时自动列出硬盘上已安装的视觉模型，不需要先加载。新下载模型后点「刷新列表」。选择一个模型，勾选「启用」并保存。识图时，墨架按需启动本机服务并加载选定模型。已加载的模型直接复用。局域网服务需要点「刷新列表」才会查询模型。其他端口和局域网服务的模型由服务端管理。<br><br>云端模式需要自己的 API 密钥。选择 OpenAI 或 DeepSeek 后核对模型标识。其他服务填写兼容 OpenAI 的 HTTPS 基础地址和支持图片输入的模型。墨架自动追加 /chat/completions，通过 Bearer 传递密钥。密钥按服务和地址分开保存在 Mac 钥匙串。切换服务不会删除旧密钥。</p>
 <div class="visionConfig">
 <label for="aiSource">识图服务</label>
 <select id="aiSource"><option value="local">本地模型 · 本机或局域网</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="custom">第三方 API · OpenAI 兼容</option></select>
@@ -86,11 +115,25 @@
 <label>API 密钥<input type="password" autocomplete="off" id="aiKey" maxlength="2048" spellcheck="false"></label>
 <label class="row"><input id="forgetAI" type="checkbox">保存时删除此服务密钥并停用识图</label>
 </div>
-<div id="visionLocal" class="row"><label>服务 IP<input id="aiHost" autocomplete="off" spellcheck="false" maxlength="48" placeholder="127.0.0.1"></label><label>端口<input type="number" id="aiPort" min="1024" max="65535" placeholder="1234"></label><button id="listVision">读取模型</button></div>
+<div id="visionLocal" class="row"><label>服务 IP<input id="aiHost" autocomplete="off" spellcheck="false" maxlength="48" placeholder="127.0.0.1"></label><label>端口<input type="number" id="aiPort" min="1024" max="65535" placeholder="1234"></label><button id="listVision" title="刷新视觉模型列表">刷新列表</button></div>
+<select id="visionModels" aria-label="选择视觉模型" hidden></select>
 <label for="aiModel">视觉模型标识（选填）</label>
 <input type="text" id="aiModel" maxlength="200" autocomplete="off" spellcheck="false" placeholder="留空只联网，不调用 AI">
-<select id="visionModels" aria-label="已读取的模型" hidden></select>
+<div id="localUnload" hidden>
+<div class="row"><label class="row"><input type="checkbox" id="autoUnload" checked>自动卸载本地模型</label>
+<select id="unloadSeconds" class="spacer" aria-label="自动卸载时间">
+<option value="0">识别完成后立即</option>
+<option value="60">空闲 1 分钟</option>
+<option value="180" selected>空闲 3 分钟</option>
+<option value="300">空闲 5 分钟</option>
+<option value="600">空闲 10 分钟</option>
+</select></div>
+<p id="unloadHint">在墨架下次加载所选模型时生效。释放内存，保留模型文件。</p>
 </div>
+</div>
+<label class="row"><input type="checkbox" id="aiSfw">普通书架 · 导入后自动用 AI</label>
+<label class="row"><input type="checkbox" id="aiNsfw">秘密书架 · 导入后自动用 AI</label>
+<p>导入时可单独更改。两项都选时先联网，查不到再识图。只选 AI 会直接识别第一页。</p>
 <p id="aiNotice">开启并保存后，两个书架联网无结果或网络异常时，自动把所选章节第一页交给本机模型查验书名。请只选可信、不会向云端转发的本地模型。</p>
 <p role="status" id="aiState"></p>
 <div class="row bottom"><button class="exit">取消</button><button class="primary spacer" id="saveLookup">保存设置</button></div>
@@ -129,6 +172,7 @@
 <p>支持本机、移动硬盘、已挂载的 NAS 和网盘同步文件夹。请确保目录可写，并将文件设为离线可用。选中后会创建「墨架书库」子目录。</p>
 <div id="pickConfirm" hidden><b id="path"></b><p>普通漫画可被共享盘用户读取。「秘密书架」中的原稿、封面和成品加密保存，密钥仅保存在这台 Mac。</p>
 <div class="row"><button id="cancelPick">取消</button><button class="primary" id="confirmPick">确认使用此位置</button></div></div>
+<div class="row cache"><div><b id="srSize"></b><p>提前超分和实时超分的页面，清理后需要重新处理。</p></div><button id="srClear" class="spacer">清理超分</button></div>
 <div class="row cache"><div><b id="cacheSize"></b><p>索引和临时缓存保存在本机。清理缓存会保留书籍与成品。</p></div><button id="clean" class="spacer">清理缓存</button></div>
 </dialog>
 <dialog id="importBox">
@@ -139,10 +183,12 @@
 <input id="files" type="file" accept=".epub,.zip,.cbz,.pdf" multiple hidden>
 <label id="single">书名<input id="importName" maxlength="100"></label>
 <label>作品名（选填）<input id="importSeries" maxlength="80" list="workNames" placeholder="自动识别，也可指定同一部作品"><datalist id="workNames"></datalist></label>
-<div id="pdfOptions" hidden><label>PDF 归类<select id="pdfMode"><option value="auto">自动识别作品、卷号和分段</option><option value="parts">同一本书的多个分段</option><option value="apart">每份 PDF 单独成书</option></select></label>
+<section id="scanBox" hidden><b id="importScanSummary" role="status"></b><div id="scanRows"></div><small id="scanHelp"></small></section>
+<div id="pdfOptions"  hidden><label>PDF 归类<select id="pdfMode"><option value="auto">自动识别作品、卷号和分段</option><option value="parts">同一本书的多个分段</option><option value="apart">每份 PDF 单独成书</option></select></label>
 <label id="pdfVolumeLabel" hidden>所属分册（选填）<input id="pdfVolume" placeholder="如 第1卷" maxlength="40"></label>
 <p id="pdfHint"></p><div id="pdfList"></div></div>
 <label id="autoQueryLine" class="row"><input type="checkbox" id="importOnline"><span id="importOnlineText"></span></label>
+<label class="row" id="autoAILine"><input type="checkbox" id="importAI"><span id="importAIText">自动用 AI 识别书名</span></label>
 <p id="importDisclosure" role="status"></p>
 <div class="where" id="importPath"></div>
 <div class="row bottom"><button id="importChange" class="text">更改存储位置</button><button id="submit" class="primary spacer">确认导入</button></div>
@@ -153,7 +199,7 @@
 <label>所属作品<input id="editSeries" list="workNames" maxlength="80" placeholder="留空时单独展示"></label>
 <div class="row" id="pdfEdit" hidden><label>所属分册<input id="editVolume" maxlength="40" placeholder="如 第1卷"></label><label>分段顺序<input type="number" id="editPart" min="1" max="9999" placeholder="不分段可留空"></label></div>
 <label>内容分类<select id="editMode"><option value="sfw">普通书架</option><option value="nsfw">秘密书架 · 加密保存并模糊封面</option></select></label>
-<p>转入「秘密书架」时会加密书库文件。切到「普通书架」后封面将直接显示。已加密的文件继续加密。</p>
+<p>转入「秘密书架」时会加密书库文件。切到普通书架后封面将直接显示。已加密的文件继续加密。</p>
 <div class="row bottom"><button class="text danger" id="forget">移出书架</button><button class="primary spacer" id="save">保存</button></div>
 </dialog>
 <dialog id="details">
@@ -170,7 +216,7 @@
 <label>页面方向<select name="layout"><option value="auto">单页竖屏 · 跨页横屏</option><option value="land">全部横屏</option><option value="split">跨页拆成两页</option></select></label>
 <div class="row"><label>导出体积<select name="target"><option value="web">网传 190 MB</option><option value="mail">邮件 34 MB</option></select></label><label>画质<select name="quality"><option value="95">优先 Q95</option><option value="85">轻量 Q85</option></select></label></div>
 <div class="row"><label><input type="checkbox" name="trim" checked> 自动裁边</label><label><input type="checkbox" name="fill" checked> 铺满横屏</label></div>
-</form><p id="buildDest" class="where"></p>
+<small class="reuseHint">黑版和透亮版优先复用已保存的原稿超分，缺页自动处理。</small></form><p id="buildDest" class="where"></p>
 <label class="row reviewOpt"><input type="checkbox" id="reviewFile"><b>人工核对</b><small>先检测拼页并预览，取消勾选则自动制作</small></label><button class="primary" id="build">制作 EPUB</button><p id="progress"></p><div id="outputs"></div>
 </aside></div></dialog>
 <dialog id="printBox" aria-labelledby="printHeading">
@@ -244,7 +290,8 @@
 <label>页面布局<select id="layout"><option value="single">单页</option><option value="double">双页 · 封面单独显示</option></select></label>
 <small id="styleNote">阅读方式和布局按作品保存</small>
 <label>页面适配<select id="fit"><option value="contain">适合窗口</option><option value="width">适合宽度</option><option value="height">适合高度</option></select></label>
-<label>本机超分<select id="enhancement"><option value="off">关闭 · 原图</option><option value="anime">Anime4K 2×</option><option value="fast">OpenComic 2× · 快速</option><option value="balanced">OpenComic 2× · 均衡</option></select></label><small id="srState"></small>
+<label id="versionLine">阅读版本<select id="readerVersion"><option value="made">优先读成品</option><option value="original">只读原稿</option></select></label><small id="editionNote"></small>
+<label>本机超分<select id="enhancement"><option value="off">仅读取已保存的超分</option><option value="raw">仅看原图</option><option value="anime">Anime4K 2×</option><option value="fast">OpenComic 2× · 快速</option><option value="balanced">OpenComic 2× · 均衡</option></select></label><small>默认不实时计算，未保存的页显示原图。选择模型可实时超分并保存。</small><small id="srState"></small><button id="srReader">提前超分…</button><div id="srReadBar" class="srProgress" hidden><span role="status"></span><button class="text">停止</button><progress value="0" max="1"></progress></div>
 <label>缩放　<span id="zoomVal"></span><input type="range" id="magnify" min="50" max="250" step="10" value="100"></label>
 <label>阅读背景<select id="paper"><option value="night">夜间黑</option><option value="warm">暖纸色</option><option value="white">亮白</option></select></label>
 <label>亮度　<span id="lightVal"></span><input type="range" id="light" min="35" max="115" step="5" value="100"></label>

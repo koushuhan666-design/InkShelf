@@ -9,6 +9,9 @@ def git(*args):
 allowed={'.gitignore','Info.plist','LICENSE','build.sh','requirements.txt','requirements.lock'}
 def permitted(name):
     path=PurePosixPath(name)
+    if any(part in {'__pycache__','node_modules','packages','AmazonEdge','reading-sr'} or
+           (part.startswith('.') and part not in {'.gitignore','.github'}) for part in path.parts):
+        return False
     if name in allowed or path.suffix=='.md' and len(path.parts)==1:
         return True
     if path.parts[0] in {'docs','.github'}:
@@ -22,8 +25,10 @@ def permitted(name):
     return False
 
 patterns=[
-    rb'(?<!#)/(?:Users|Volumes|home)/[^/\s]+/',rb'smb:' rb'//[^/\s\x27\x22]+',rb'\b192\.168\.\d+\.\d+',
+    rb'(?<!#)/(?:Users|Volumes|home)/[^/\s]+',rb'smb:' rb'//[^/\s\x27\x22]+',rb'\b192\.168\.\d+\.\d+',
     rb'\b(?:github_pat_|gh[pousr]_)[a-zA-Z0-9_]{20,}',
+    rb'\b(?:sk-(?:proj-)?|xox[baprs]-|AKIA|AIza)[a-zA-Z0-9_-]{18,}',
+    rb'\b(?:api[_-]?key|access[_-]?token|smtp[_-]?pass|password)\b[\x22\x27]?\s*[:=]\s*[\x22\x27][a-zA-Z0-9+/_=-]{16,}[\x22\x27]',
     rb'-----BEGIN [A-Z ]*PRIVATE KEY-----',
     rb'https?://[^/\s]+:[^/\s]+@',
     rb'[\w.+-]+@(?!example\.invalid\b)[\w.-]+\.[a-zA-Z]{2,}\b',
@@ -34,7 +39,7 @@ for item in entries:
     spec,path=item.split(b'\t',1)
     mode,oid,stage=spec.decode().split()
     name=path.decode()
-    if mode not in ('100644','100755') or stage!='0' or not permitted(name):
+    if mode not in ('100644','100755') or stage!='0' or not permitted(name) or any(re.search(x,path,re.I) for x in patterns):
         print('Review unexpected index entry:',name)
         blocked+=1
         continue

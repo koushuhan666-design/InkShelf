@@ -66,7 +66,92 @@ function artFor(b,title,detail=false){
  }
  return el
 }
+const quick=$('workMenu');
+let menuSource=null;
+function closeQuick(focus=false){
+ const src=menuSource;menuSource=null;
+ if(!src)return;
+ src.setAttribute('aria-expanded','false');quick.hidden=true;quick.replaceChildren();
+ if(focus)src.focus({preventScroll:true})
+}
+function showQuick(w,trigger,x,y){
+ closeQuick();closeHistory();clearCovers();
+ const b=w.cover;
+ menuSource=trigger;trigger.setAttribute('aria-expanded','true');
+ const item=(title,run,disabled=false,danger=false)=>{
+  const btn=node('button',danger?'danger':'',title);btn.type='button';btn.disabled=disabled;
+  btn.setAttribute('role','menuitem');btn.onclick=()=>{
+   closeQuick(true);
+   if(workList.includes(w)&&!workId)run()
+  };
+  quick.append(btn)
+ };
+ item(w.stamp?'继续阅读':'开始阅读',()=>{enterWork(b);playEpisode(w,w.resume)},!canRead(w,w.resume));
+ item('作品详情',()=>enterWork(b));
+ item('提前超分…',()=>{enterWork(b);$('allChapters').checked=true;$('allChapters').onchange();prepareSR(w,w.episodes)});
+ item('选章制作或发送…',()=>{enterWork(b);$('allChapters').focus();$('allChapters').scrollIntoView({block:'center'})});
+ if(!w.demo){
+  quick.append(node('hr'));
+  item('添加章节…',()=>{enterWork(b);beginImport()});
+  item('编辑资料…',()=>{enterWork(b);$('describe').click()});
+  if(w.books.length===1)item('管理书籍…',()=>editBook(b));
+  else item('管理文件…',()=>chooseBook(w,false));
+  quick.append(node('hr'));
+  item('移出书架…',()=>chooseBook(w,true),w.books.every(busy),true)
+ }
+ quick.hidden=false;
+ quick.style.left=Math.max(8,Math.min(x,innerWidth-quick.offsetWidth-8))+'px';
+ quick.style.top=Math.max(8,Math.min(y,innerHeight-quick.offsetHeight-8))+'px';
+ quick.querySelector('button:enabled')?.focus({preventScroll:true})
+}
+function chooseBook(w,remove){
+ $('pickTitle').textContent=remove?'移出书架':'管理文件';
+ $('pickWarning').hidden=!remove;
+ const sel=$('pickMember'),btn=$('confirmMember');
+ sel.replaceChildren(...w.books.map(b=>new Option(b.title+' · '+b.format+' · '+b.pages+' 页',b.id)));
+ if(w.books.length>1)sel.selectedIndex=-1;
+ const selected=()=>w.books.find(b=>b.id===sel.value);
+ sel.onchange=()=>{
+  const b=selected();btn.disabled=!b||busy(b);
+  $('memberNote').textContent=!b?'请选择一个文件。一次只处理所选文件。':busy(b)?'正在处理中，请稍后再试。':'此文件含 '+w.episodes.filter(e=>e.variants.includes(b)).length+' 个章节 · '+size(b.bytes)+' · '+(b.sealed?'已加密':'普通文件')
+ };
+ sel.onchange();
+ btn.classList.toggle('removeBook',remove);
+ btn.textContent=remove?'确认移出书架':'编辑文件';
+ btn.onclick=async()=>{
+  const b=selected();if(!b||busy(b)||btn.disabled)return;
+  if(!remove){$('memberBox').close();editBook(b);return}
+  btn.disabled=sel.disabled=true;
+  try{
+   await api('forget/'+b.id,{});
+   $('memberBox').close();await refresh();notify('已移出书架，磁盘文件已保留')
+  }finally{btn.disabled=sel.disabled=false}
+ };
+ modal('memberBox')
+}
+$('memberBox').onclose=()=>{$('pickMember').replaceChildren();$('memberNote').textContent='';$('pickMember').onchange=$('confirmMember').onclick=null};
+function addQuick(card,wrap,w){
+ const trigger=node('button','quickTrigger');trigger.append(icon('more'));trigger.title='更多操作';
+ trigger.ariaLabel='更多操作 · '+w.name;trigger.setAttribute('aria-haspopup','menu');trigger.setAttribute('aria-expanded','false');
+ trigger.onclick=()=>{
+  if(menuSource===trigger){closeQuick(true);return}
+  const rect=trigger.getBoundingClientRect();showQuick(w,trigger,rect.right-186,rect.bottom+5)
+ };
+ card.oncontextmenu=e=>{e.preventDefault();showQuick(w,trigger,e.clientX,e.clientY)};
+ card.onkeydown=e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();trigger.click()}};
+ wrap.append(trigger)
+}
+quick.onkeydown=e=>{
+ const options=[...quick.querySelectorAll('button:enabled')],i=options.indexOf(document.activeElement);
+ if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();closeQuick(true);return}
+ const to={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:options.length-1}[e.key];
+ if(to!==undefined){e.preventDefault();options[(to+options.length)%options.length].focus()}
+};
+document.addEventListener('pointerdown',e=>{if(menuSource&&!quick.contains(e.target)&&!menuSource.contains(e.target))closeQuick()},true);
+for(const event of ['blur','scroll','resize'])window.addEventListener(event,()=>closeQuick());
+
 function drawWorks(){
+ closeQuick();
  if(!hoveredCover?.el.closest('#stageCover'))clearCovers();
  workList=groupBooks();
  if(!$('recentPanel').hidden)drawHistory();
@@ -103,12 +188,12 @@ function drawWorks(){
   let sub=w.stamp?'读至 '+(n>1?'第 '+(w.resume.index+1)+' '+w.unit+' · ':'')+'第 '+w.resume.b.read+' 页':w.demo?'墨架试读集':w.author||[...new Set(w.books.map(x=>x.format))].join(' / ')+' · '+w.episodes.reduce((sum,e)=>sum+e.end-e.start+1,0)+' 页';
   if(importedResults.has(b.id))sub=lookupLabel(w)+' · '+sub;
   info.append(line,node('small','',sub));info.title=w.name+' · 查看作品详情';info.onclick=()=>enterWork(b);
-  card.append(wrap,info);row.append(card)
+  addQuick(card,wrap,w);card.append(wrap,info);row.append(card)
  }
 }
 function enterWork(b){
  closeHistory();clearCovers();
- chosenEpisodes.clear();$('workFiles').open=false;
+ chosenEpisodes.clear();
  homeY=window.scrollY;workId=b.id;descending=false;
  const w=activeWork();batch=Math.floor(w.resume.index/50);
  $('home').hidden=true;$('workView').hidden=false;$('grid').replaceChildren();drawDetail(w);window.scrollTo(0,0)
@@ -119,8 +204,7 @@ function leaveWork(){
  $('workArt').replaceChildren();$('episodes').replaceChildren();draw();window.scrollTo(0,homeY)
 }
 function playEpisode(w,e,force=false){
- const inRange=e.b.read>=e.start&&e.b.read<=e.end;
- return readBook(e.b,'',force||!inRange?e.start:0,w)
+ return readPreferred(w,e,force)
 }
 function drawDetail(w){
  const b=w.cover,eps=w.episodes,N=eps.length;
@@ -132,9 +216,9 @@ function drawDetail(w){
  $('summary').textContent=w.summary;$('summary').hidden=!w.summary;
  const ep=w.resume;
  $('resume').textContent=(w.stamp?'继续阅读':'开始阅读')+(N>1?'　'+'第 '+(ep.index+1)+' '+w.unit:'')+(w.stamp?' · P'+ep.b.read:'');
- $('resume').onclick=()=>playEpisode(w,ep);$('resume').disabled=!loc(ep.b).online;
+ $('resume').onclick=()=>playEpisode(w,ep);$('resume').disabled=!canRead(w,ep);
  $('append').hidden=!!w.demo;$('lookupWork').textContent=lookupLabel(w);
- $('countChapters').textContent=N+' '+w.unit;$('reverse').textContent=descending?'↓ 倒序':'↑ 正序';$('reverse').hidden=N<=1;
+ $('countChapters').textContent=N===1&&eps[0].b.format==='EPUB'?'全书 · '+eps[0].b.pages+' 页':N+' '+w.unit;$('reverse').textContent=descending?'↓ 倒序':'↑ 正序';$('reverse').hidden=N<=1;
  $('batches').replaceChildren();batch=Math.min(batch,Math.floor((N-1)/50));
  if(N>50)for(let i=0;i<N;i+=50){
   const btn=node('button',batch===i/50?'chosen':'', (i+1)+' – '+Math.min(i+50,N));
@@ -155,7 +239,7 @@ function drawDetail(w){
   const partLabel=f.info.part?(f.info.partName||('分段 '+f.info.part))+' · ':'';
   const sub=online?(f.read>=e.start&&f.read<=e.end?'读至 P'+f.read:f.read>e.end?'已读':(e.end-e.start+1)+' 页'):'已离线';
   info.append(node('b','',e.label),node('small','',partLabel+e.variants.map(v=>v.format).join(' / ')+' · '+sub+(busy(f)?' · '+f.status:f.exports.length?' · 已制作':'')));
-  button.append(node('span','ordinal',numberLabel(e.index)),info);button.title=e.label;button.disabled=!online;
+  button.append(node('span','ordinal',numberLabel(e.index)),info);button.title=e.label;button.disabled=!canRead(w,e);
   button.onclick=()=>playEpisode(w,e);
   const menu=node('button','plain chapterMenu');menu.append(icon('more'));menu.title='编辑章节或制作 EPUB';menu.ariaLabel='章节操作 · '+e.label;
   menu.onclick=()=>chapterActions(f,e);
@@ -224,7 +308,9 @@ function syncChoice(w){
  $('allChapters').checked=n===w.episodes.length;
  $('allChapters').indeterminate=n>0&&n<w.episodes.length;
  $('pickCount').textContent=n?'已选 '+n+' '+w.unit:'';
- $('makePicked').disabled=$('sendPicked').disabled=!n||converting||w.books.some(busy)
+ $('srPicked').disabled=!n||!!srTask?.active;
+ $('makePicked').disabled=$('sendPicked').disabled=!n||converting||w.books.some(busy);
+ checkDirect(w,list)
 }
 $('allChapters').onchange=()=>{
  const w=activeWork(),checked=$('allChapters').checked;
@@ -269,19 +355,90 @@ function workResults(w){
  $('jobMessage').hidden=!job;
  $('jobMessage').textContent=job?.progress||'';
  $('jobMessage').classList.toggle('jobWarning',!!job&&['失败','已中断','发送未完成'].includes(job.status));
- const files=w.books.flatMap(b=>b.exports.map((f,index)=>({b,f,index}))).sort((a,b)=>(b.f.created||0)-(a.f.created||0));
- $('workFiles').hidden=!files.length;$('fileCount').textContent='已制作的 EPUB · '+files.length;
- $('fileLinks').replaceChildren(...files.map(({b,f,index})=>{
-  const row=node('div','row resultRow'),name=node('span','',f.name),read=node('button','','阅读'),reveal=node('button','','访达显示');
-  read.disabled=reveal.disabled=!loc(b).online;
-  read.onclick=()=>readBook(b,f.name);
-  reveal.onclick=async()=>{
-   await auth(b);const x=await api(link('output/'+b.id+'/'+index,b.id));
-   if(activeWork()?.books.some(x=>x.id===b.id)&&x.path.endsWith('/'+f.name))native('reveal',x.path)
-  };
-  name.title=f.name;row.append(name,node('small','spacer',(b.sealed||f.sealed?'已加密 · ':'')+size(f.size)),read);if(!b.sealed&&!f.sealed)row.append(reveal);return row
- }))
 }
+let directJob=null,directSeq=0,choiceSeq=0;
+const chapterRequest=list=>({chapters:list.map(e=>({id:e.b.id,start:e.start,end:e.end}))});
+async function checkDirect(w,list){
+ const check=++choiceSeq,button=$('directOriginal');
+ button.disabled=true;button.onclick=null;
+ button.title=!list.length?'请先勾选章节':w.demo?'样书不支持发送':'正在检测 EPUB…';
+ if($('makePicked').disabled||w.demo)return;
+ const request=chapterRequest(list);
+ try{
+  const {choices}=await api('direct-options',request);
+  if(check!==choiceSeq||workId===null||!activeWork())return;
+  if(!choices.length){button.title='部分章节没有可用的 EPUB，请先制作或检查磁盘连接';$('pickCount').textContent+=' · 缺少可直发的 EPUB';return}
+  button.disabled=false;button.title='直接发送选中的 '+list.length+' 个章节';
+  button.onclick=()=>openDirect(request,choices,list)
+ }catch(e){if(check===choiceSeq)button.title=e.message}
+}
+function openDirect(request,choices,list){
+ if(!choices.length||directJob)return;
+ const w=activeWork();if(!w)return;
+ directJob={request,choices,list,work:workId,mode,submitting:false};
+ $('directFile').replaceChildren(...choices.map((group,i)=>new Option(group.every(e=>e.filename)?'已制作的 EPUB':group.every(e=>!e.filename)?'导入的 EPUB':i?'优先用导入的 EPUB':'优先用已制作的 EPUB',i)));
+ $('directSource').hidden=choices.length<2;
+ $('directPrivacy').hidden=!w.private;
+ $('directFolder').value=(w.books.flatMap(b=>b.archives||[])[0]?.folder||w.name).slice(0,80);
+ $('directArchive').checked=false;
+ $('directFolder').hidden=!$('directArchive').checked;
+ modal('directBox');loadDirect()
+}
+function directValid(j,seq){
+ return directJob===j&&seq===directSeq&&j.work===workId&&mode===j.mode&&$('directBox').open
+}
+async function loadDirect(){
+ const j=directJob;if(!j||j.submitting)return;
+ const seq=++directSeq,entries=j.choices[+$('directFile').value];
+ j.plan=null;$('directConfirm').disabled=true;$('directConfirm').textContent='确认发送';
+ $('directList').replaceChildren(...j.list.map(e=>node('div','',numberLabel(e.index)+'　'+e.label)));
+ $('directSize').textContent='已选 '+j.list.length+' 章 · '+entries.length+' 份 EPUB';
+ $('directRecipient').textContent='';$('directNote').textContent='正在检查文件和邮件限额…';
+ try{
+  const grants={};
+  for(const id of new Set(entries.map(e=>e.id))){
+   const b=activeWork()?.books.find(x=>x.id===id);
+   if(!b||!loc(b).online||busy(b))throw Error('书库离线或该书正在处理中。');
+   await auth(b);if(!directValid(j,seq))return;
+   if(b.private)grants[id]=tokens[id]
+  }
+  j.data={...j.request,entries,tokens:grants};
+  const plan=await api('direct-info',j.data);
+  if(!directValid(j,seq))return;
+  if(!plan.address||!plan.sender){$('directNote').textContent='请先填写发件邮箱和 Kindle 收件地址。';return}
+  j.plan=plan;
+  $('directRecipient').textContent='发件邮箱　'+plan.sender+'\n收件地址　'+plan.address;
+  for(const item of plan.plans)$('directList').append(node('div','',(item.filename?'成品 · '+item.filename:'原稿 · '+item.stem+'.epub')+' · '+size(item.size)+(item.ranges.length?' · 选取 '+item.ranges.map(r=>'P'+r.join('–')).join('、'):' · 完整文件')));
+  $('directNote').textContent=(plan.split?'单册限额 '+plan.limit+' MB，超出时按原图分册。':'')+(plan.partial||plan.split?'仅封装所选内容，保留原图和阅读方向，不超分、不压缩。':'直接发送现有文件，不重新制作。')+'共 '+plan.count+' 册，每册一封邮件。';
+  $('directConfirm').textContent='确认发送（'+plan.count+' 册）';
+  $('directConfirm').disabled=false
+ }catch(e){if(directValid(j,seq))$('directNote').textContent=e.message}
+}
+$('directArchive').onchange=()=>{$('directFolder').hidden=!$('directArchive').checked};
+$('directFile').onchange=loadDirect;
+$('directBox').oncancel=e=>{if(directJob?.submitting)e.preventDefault()};
+$('directBox').onclose=()=>{
+ directSeq++;directJob=null;$('directList').replaceChildren();$('directFile').replaceChildren();$('directFolder').value='';
+ for(const id of ['directRecipient','directSize','directNote'])$(id).textContent=''
+};
+$('directConfirm').onclick=async()=>{
+ const j=directJob,seq=directSeq;if(!j?.plan||j.submitting||!directValid(j,seq))return;
+ const autoArchive=$('directArchive').checked,archiveName=$('directFolder').value.trim();
+ if(autoArchive&&!archiveName)return notify('请填写收藏夹名称');
+ const approved=j.plan;
+ const w=activeWork();
+ if(!w||JSON.stringify(j.request)!==JSON.stringify(chapterRequest(selectedChapters(w))))return notify('选章已经变化，请返回重新勾选。');
+ j.submitting=true;
+ const lock=state=>{for(const id of ['directConfirm','exitDirect','directSetup','directFile','directCancel','directArchive','directFolder'])$(id).disabled=state};
+ lock(true);
+ try{
+  await api('direct-send',{...j.data,approved,autoArchive,archiveName});
+  if(directValid(j,seq)){chosenEpisodes.clear();$('directBox').close();draw();notify('已加入发送队列')}
+  await refresh()
+ }catch(e){if(directValid(j,seq))notify(e.message)}
+ finally{j.submitting=false;lock(false)}
+};
+
 async function prepareCollection(list,send){
  if(!list.length||converting)return;
  const w=activeWork(),head=list[0],last=list.at(-1);
@@ -350,7 +507,7 @@ async function commitCollection(previewToken='',pairable=false){
   if(previewToken&&(printJob?.token!==previewToken||!$('printBox').open))return;
   await api('collection',d);
   if(plan===pendingCollection){
-   chosenEpisodes.clear();$('collectionBox').close();$('workFiles').open=true;
+   chosenEpisodes.clear();$('collectionBox').close();
    notify(send?'已加入制作和发送队列':'已加入制作队列')
   }
   await refresh();return true
@@ -360,30 +517,35 @@ async function commitCollection(previewToken='',pairable=false){
  }
 };
 
-let visionRev=0,autoQueries={sfw:false,nsfw:false},savedAI={},activeAI={};
+let visionRev=0,autoAI={sfw:false,nsfw:false},autoQueries={sfw:false,nsfw:false},savedAI={},activeAI={};
 const aiNames={local:'本地 AI',openai:'OpenAI',deepseek:'DeepSeek',custom:'第三方 API'};
 const aiBases={openai:'https://api.openai.com/v1',deepseek:'https://api.deepseek.com'};
 function showLookupState(enabled,provider='local',base=''){
  activeAI={enabled,provider,base};
- $('lookupSummary').textContent=enabled?'优先联网 · '+aiNames[provider]+' 备选已开启':'优先联网 · AI 已关闭'
+ $('lookupSummary').textContent=enabled?'导入偏好 · '+aiNames[provider]+' 已开启':'导入偏好 · AI 已关闭'
 }
 function importDisclosure(){
  const priv=$('importMode').value==='nsfw',shelf=priv?'秘密书架':'普通书架';
  if(!uploading)$('submit').textContent='导入到'+shelf;
  let text=priv?'原稿和成品加密保存，封面默认模糊。':'普通文件保存在所选目录，共享用户可能看到。';
- if(!$('importOnline').checked)text+='本次不自动查询或识图。';
- else if(!activeAI.enabled)text+='只查文字，不传图片。';
- else if(!activeAI.base)text+='查不到时交给本机模型识别第一页。';
- else text+='查不到时，'+(priv?'每次征得你确认才会':'将自动')+'把第一页发送到 '+activeAI.base+'。';
+ const online=$('importOnline').checked,ai=$('importAI').checked&&activeAI.enabled;
+ if(!ai)text+=online?'只联网查文字，不识图。':'本次不自动查询或识图。';
+ else{
+  text+=online?'先联网，查不到再':'跳过 Bangumi，直接';
+  text+=!activeAI.base?'用本机模型识别第一页。':(priv?'每次经你确认后':'自动')+'把第一页发送到 '+activeAI.base+'。'
+ }
  $('importDisclosure').textContent=text
 }
 function updateImportQuery(){
  const priv=$('importMode').value==='nsfw';
+ $('importAI').disabled=!activeAI.enabled;
+ $('importAI').checked=activeAI.enabled&&!!autoAI[priv?'nsfw':'sfw'];
+ $('importAIText').textContent=activeAI.enabled?'自动用 AI 识别书名 · '+(activeAI.provider==='local'&&activeAI.base?'局域网':aiNames[activeAI.provider]):'自动用 AI 识别书名 · 请先在设置启用 AI';
  $('importOnline').checked=autoQueries[priv?'nsfw':'sfw'];
  $('importOnlineText').textContent=priv?'自动联网查询，将秘密书架的书名或编号发送给 Bangumi':'自动联网查询，将书名或编号发送给 Bangumi';
  importDisclosure()
 }
-$('importOnline').onchange=importDisclosure;
+$('importAI').onchange=$('importOnline').onchange=importDisclosure;
 $('importMode').onchange=()=>{
  if($('importSeries').value===activeWork()?.name)$('importSeries').value='';
  if($('importMode').value===mode)$('importSeries').setAttribute('list','workNames');else $('importSeries').removeAttribute('list');
@@ -397,23 +559,47 @@ function lanAddress(){
  const host=aiHost();
  return ['127.0.0.1','localhost','::1'].includes(host)?'':'http://'+(host.includes(':')?'['+host+']':host)+':'+aiPort()+'/v1'
 }
+let installedModels=[],listTimer;
+function scheduleModels(delay=0){
+ clearTimeout(listTimer);
+ if($('aiSource').value!=='local'||lanAddress())return;
+ const rev=visionRev;
+ listTimer=setTimeout(()=>{
+  if(rev===visionRev&&$('lookupBox').open&&$('aiSource').value==='local')readModelList()
+ },delay)
+}
+function managedLocal(){
+ const id=$('aiModel').value.trim();
+ return $('aiSource').value==='local'&&['localhost','127.0.0.1'].includes(aiHost())&&aiPort()===1234&&!!id&&
+   (installedModels.some(m=>m.id===id||m.modelKey===id)||(savedAI.managed&&savedAI.model===id))
+}
+function showUnload(){
+ const preset=managedLocal();
+ $('localUnload').hidden=!preset;
+ $('unloadSeconds').disabled=!$('autoUnload').checked;
+ $('aiSfw').disabled=$('aiNsfw').disabled=!$('useVision').checked||!$('aiModel').value.trim();
+ $('unloadHint').textContent=!$('autoUnload').checked?'下次加载时墨架不设卸载计时。已加载的模型保留原设置。':
+   '仅对墨架下次加载的本机模型生效。'+($('unloadSeconds').value==='0'?'每本书识别后释放内存，下一本需重新加载。':'释放内存，保留模型文件。')
+}
+$('autoUnload').onchange=$('unloadSeconds').onchange=showUnload;
 function aiSummary(){
+ showUnload();
  const provider=$('aiSource').value,local=provider==='local',ready=$('useVision').checked&&$('aiModel').value.trim();
  const url=aiBases[provider]||$('aiBase').value.trim().replace(/\/+$/,'');
  const saved=provider===savedAI.provider&&url===savedAI.base&&savedAI.keySaved;
  $('aiKey').placeholder=saved?'已存入钥匙串，留空沿用':'填写该服务的 API 密钥';
- $('aiNotice').textContent=local&&lanAddress()?'局域网使用未加密 HTTP。请仅连接可信设备。查不到时，普通书架会自动发第一页到 '+lanAddress()+'，秘密书架每次确认。':local?'查不到或联网失败时交给本机模型识别第一页。请使用可信且不向云端转发的模型。':'查不到或联网失败时，普通书架会自动上传第一页，秘密书架每次单独确认。接收方为 '+(url||'你填写的服务')+'，可能产生费用。';
+ $('aiNotice').textContent=managedLocal()?($('useVision').checked?'查不到书名时自动加载所选模型。已加载则直接复用。':'已选本机模型。勾选上方「启用」并保存后，查不到书名时才会自动加载。'):local&&lanAddress()?'局域网使用未加密 HTTP。请仅连接可信设备。识图时，普通书架会自动发第一页到 '+lanAddress()+'，秘密书架每次确认。':local?'查不到或联网失败时交给本机模型识别第一页。请使用可信且不向云端转发的模型。':'识图时，普通书架会自动上传第一页，秘密书架每次单独确认。接收方为 '+(url||'你填写的服务')+'，可能产生费用。';
  aiState($('useVision').checked&&!ready?'模型标识为空，保存后将跳过 AI。':ready?'已选择'+aiNames[provider]+'。联网有匹配时不会自动识图。':'仅联网查询。关闭开关或清空模型标识即可跳过 AI。')
 }
 function chooseProvider(){
  const provider=$('aiSource').value,local=provider==='local',same=provider===savedAI.provider;
  visionRev++;$('visionLocal').hidden=!local;$('visionCloud').hidden=local;
- $('baseLine').hidden=provider!=='custom';$('listVision').disabled=false;
+ $('baseLine').hidden=provider!=='custom';$('listVision').disabled=false;$('listVision').textContent='刷新列表';
  $('aiKey').value='';$('forgetAI').checked=false;$('aiKey').disabled=false;
  $('aiBase').value=same&&provider==='custom'?savedAI.base:'';
  $('aiModel').value=same?savedAI.model:({openai:'gpt-5.4-mini',deepseek:'deepseek-flash'})[provider]||'';
  $('useVision').checked=same&&savedAI.enabled;
- $('visionModels').hidden=true;$('visionModels').replaceChildren();aiSummary()
+ $('visionModels').hidden=true;$('visionModels').replaceChildren();aiSummary();scheduleModels()
 }
 $('aiSource').onchange=chooseProvider;
 $('aiBase').oninput=()=>{$('aiKey').value='';$('forgetAI').checked=false;$('aiKey').disabled=false;aiSummary()};
@@ -426,39 +612,59 @@ async function lookupSettings(){
  const seq=++visionRev,from=$('describeBox').open?$('describeBox'):$('preferenceBox');
  const opts=await api('vision-settings');
  if(seq!==visionRev||!from.open)return;
- savedAI=opts;$('autoSfw').checked=opts.autoSfw;$('autoNsfw').checked=opts.autoNsfw;
+ $('autoUnload').checked=opts.autoUnload!==false;$('unloadSeconds').value=String(opts.unloadSeconds??180);
+ installedModels=[];savedAI=opts;$('aiSfw').checked=!!opts.aiSfw;$('aiNsfw').checked=!!opts.aiNsfw;$('autoSfw').checked=opts.autoSfw;$('autoNsfw').checked=opts.autoNsfw;
  $('aiHost').value=opts.host||'127.0.0.1';$('aiPort').value=opts.port;$('aiSource').value=opts.provider;chooseProvider();
  $('aiGuide').hidden=true;$('aiExplain').setAttribute('aria-expanded','false');
  modal('lookupBox');$('lookupBox').scrollTop=0
 }
 $('openLookup').onclick=lookupSettings;
-$('lookupBox').onclose=()=>{visionRev++;$('aiKey').value='';$('aiModel').value='';$('visionModels').replaceChildren()};
+$('lookupBox').onclose=()=>{clearTimeout(listTimer);visionRev++;$('aiKey').value='';$('aiModel').value='';$('visionModels').replaceChildren()};
 $('aiExplain').onclick=()=>{$('aiGuide').hidden=!$('aiGuide').hidden;$('aiExplain').setAttribute('aria-expanded',String(!$('aiGuide').hidden))};
 $('aiHost').oninput=$('aiPort').oninput=()=>{
- visionRev++;$('listVision').disabled=false;$('visionModels').hidden=true;$('visionModels').replaceChildren();
+ visionRev++;$('listVision').disabled=false;$('listVision').textContent='刷新列表';$('visionModels').hidden=true;$('visionModels').replaceChildren();
  $('aiModel').value='';$('useVision').checked=false;aiSummary()
 };
+$('aiHost').onchange=$('aiPort').onchange=()=>scheduleModels(350);
 $('useVision').onchange=aiSummary;
-$('aiModel').oninput=aiSummary;
-$('visionModels').onchange=()=>{$('aiModel').value=$('visionModels').value;$('aiModel').oninput()};
+$('aiModel').oninput=()=>{if(!$('visionModels').hidden)$('visionModels').value=$('aiModel').value.trim();aiSummary()};
+$('visionModels').onchange=()=>{
+ if(!$('visionModels').value)return;
+ $('aiModel').value=$('visionModels').value;aiSummary()
+};
 function aiPort(){return $('aiPort').value===''?1234:Number($('aiPort').value)}
-$('listVision').onclick=async()=>{
+$('listVision').onclick=()=>readModelList();
+async function readModelList(){
+ clearTimeout(listTimer);
+ if(!$('lookupBox').open||$('aiSource').value!=='local')return;
  const seq=++visionRev;
- $('listVision').disabled=true;$('visionModels').hidden=true;aiState('正在读取模型列表，不发送图片…');
+ $('listVision').disabled=true;$('listVision').textContent='刷新中…';aiState('正在刷新列表，不加载模型…');
  try{
-  const {models}=await api('vision-models',{port:aiPort(),host:aiHost()});
+  const {models,installed=[]}=await api('vision-models',{port:aiPort(),host:aiHost()});
   if(seq!==visionRev||!$('lookupBox').open)return;
-  if(!models.length)return aiState('已连接，但模型列表为空。请先加载视觉模型。',true);
-  $('visionModels').replaceChildren(new Option('选择本机视觉模型',''),...models.map(m=>new Option(m,m)));
-  $('visionModels').hidden=false;
-  aiState('读取到 '+models.length+' 个模型。请选择支持图片输入的模型。')
+  installedModels=installed;
+  if(!models.length&&!installed.length){
+   $('visionModels').hidden=true;aiSummary();return aiState('未找到可用模型。请确认已下载支持图片的模型，或检查服务地址后刷新。',true)
+  }
+  const list=$('visionModels');
+  const pretty=m=>(m.loaded?'已加载':'已安装')+' · '+(m.size/1e9).toFixed(1)+' GB · '+m.name;
+  list.replaceChildren(new Option('选择视觉模型',''),...installed.map(m=>new Option(pretty(m),m.id)),...models.map(m=>new Option('服务提供 · '+m,m)));
+  const id=$('aiModel').value.trim();
+  list.value=installed.find(m=>m.modelKey===id)?.id||id;
+  if(list.selectedIndex<0)list.value='';
+  list.hidden=false;aiSummary();
+  aiState(installed.length?'本机已安装 '+installed.length+' 个视觉模型。刷新列表不会加载模型。':'读取到 '+models.length+' 个服务模型。请选择支持图片输入的模型。');
+
  }catch(e){if(seq===visionRev)aiState(e.message,true)}
- finally{if(seq===visionRev)$('listVision').disabled=false}
+ finally{if(seq===visionRev){$('listVision').disabled=false;$('listVision').textContent='刷新列表'}}
 };
 $('saveLookup').onclick=async()=>{
  const model=$('aiModel').value.trim(),provider=$('aiSource').value,cloud=provider!=='local',forget=cloud&&$('forgetAI').checked;
  const enabled=$('useVision').checked&&!!model&&!forget;
- const data={enabled,provider,model,host:cloud?savedAI.host:aiHost(),port:cloud?savedAI.port:aiPort(),autoSfw:$('autoSfw').checked,autoNsfw:$('autoNsfw').checked};
+ const data={enabled,provider,model,aiSfw:$('aiSfw').checked,aiNsfw:$('aiNsfw').checked,host:cloud?savedAI.host:aiHost(),port:cloud?savedAI.port:aiPort(),autoSfw:$('autoSfw').checked,autoNsfw:$('autoNsfw').checked};
+ if(!$('localUnload').hidden){
+  data.managed=true;data.autoUnload=$('autoUnload').checked;data.unloadSeconds=+$('unloadSeconds').value
+ }
  if(!cloud&&enabled&&lanAddress()&&(!savedAI.enabled||savedAI.base!==lanAddress())&&
     !confirm('启用局域网模型 '+lanAddress()+'？使用未加密 HTTP。联网查询无结果或失败时，普通书架自动发送第一页，秘密书架每次单独确认。'))return;
  if(cloud){
@@ -472,7 +678,7 @@ $('saveLookup').onclick=async()=>{
  $('saveLookup').disabled=true;
  try{
   const conf=await api('vision-settings',data);
-  autoQueries={sfw:conf.autoSfw,nsfw:conf.autoNsfw};showLookupState(conf.enabled,conf.provider,conf.base);
+  autoAI={sfw:conf.aiSfw,nsfw:conf.aiNsfw};autoQueries={sfw:conf.autoSfw,nsfw:conf.autoNsfw};showLookupState(conf.enabled,conf.provider,conf.base);
   $('lookupBox').close();notify(conf.enabled?'已保存，查不到再用'+aiNames[conf.provider]:'已保存，仅联网查询')
  }catch(e){aiState(e.message,true)}
  finally{$('saveLookup').disabled=false}
@@ -498,15 +704,15 @@ async function queryTitles(b,query,valid,progress,localOnly=false,policy=activeA
    if(!valid())return;
    if(items.length)return {items,network:true,message:'找到 '+items.length+' 条候选资料。点击填入，核对后再保存。'}
   }catch(e){reason='联网查询失败，请检查网络或稍后重试。';failed=true}
- }else reason='联网结果不匹配。';
+ }else reason=policy.online===false?'本次仅用 AI。':'联网结果不匹配。';
  if(!valid())return;
- if(b.demo)return {items:[],failed,message:reason};
+ if(b.demo||policy.ai===false)return {items:[],failed,message:reason+(policy.ai===false?' 本次未选择 AI，保留原书名。':'')};
  let conf;
  try{conf=await api('vision-settings')}catch(e){return {items:[],failed:true,message:reason+' 无法读取检索设置。',settings:true}}
  if(!valid())return;
  if(!conf.enabled||!conf.model)return {items:[],failed,message:reason+' AI 未启用，已跳过。原书名已保留。'};
  const cloud=!!conf.base,name=conf.provider==='local'&&cloud?'局域网 AI':aiNames[conf.provider];
- if(cloud&&(!policy.enabled||policy.provider!==conf.provider||policy.base!==conf.base))
+ if((cloud||policy.ai===true)&&(!policy.enabled||policy.provider!==conf.provider||policy.base!==conf.base))
   return {items:[],message:reason+' 识图服务已变更，本次没有上传。请重新查询。'};
  let grant;
  try{
@@ -519,7 +725,7 @@ async function queryTitles(b,query,valid,progress,localOnly=false,policy=activeA
    }
   }
   if(!valid())return;
-  progress(reason+' 正在用'+name+'查验第一页…');
+  progress(reason+(conf.managed?' 正在准备本机模型并查验第一页，首次加载需要一些时间…':' 正在用'+name+'查验第一页…'));
   if(b.private&&!tokens[b.id])grant=await api('unlock/'+b.id,{});
   if(!valid())return;
   const uri=b.id+(b.private?'?token='+(grant?.token||tokens[b.id]):'');
@@ -529,7 +735,7 @@ async function queryTitles(b,query,valid,progress,localOnly=false,policy=activeA
   }
   const item=await api('first-title/'+uri,params);
   if(!valid())return;
-  return {items:[item],message:reason+' '+name+' 提供了简体中文书名建议，请对照原题核实。'}
+  return {items:[item],message:reason+' '+name+' 提供了简体中文书名建议，请对照原题核实。'+(item.warning||'')}
  }catch(e){
   return {items:[],failed:true,settings:true,message:reason+'\n'+name+' 查验失败，原书名已保留。'+e.message}
  }finally{
@@ -550,8 +756,8 @@ function processImports(){
   const policy=pending.get(ids[0]);
   for(const id of ids)pending.delete(id);
   const b=w.books.find(x=>x.id===ids[0]),key=w.cover.id,query=w.name.trim().slice(0,80);
-  if(!query||importedResults.has(key))continue;
-  const record={pending:true,query,message:'等待联网查询…'};
+  if(!query)continue;
+  const record={pending:true,query,message:policy.online===false?'等待 AI 识别…':'等待联网查询…'};
   importedResults.set(key,record);
   const valid=()=>generation===rev&&importedResults.get(key)===record&&workList.some(x=>x.cover.id===key&&x.name===w.name);
   const update=()=>{
@@ -561,7 +767,7 @@ function processImports(){
   };
   lookupQueue=lookupQueue.then(async()=>{
    if(!valid())return;
-   const response=await queryTitles(b,query,valid,message=>{record.message=message;update()},false,policy);
+   const response=await queryTitles(b,query,valid,message=>{record.message=message;update()},policy.online===false,policy);
    if(!valid()||!response)return;
    Object.assign(record,response,{pending:false});update();
    if(!workId&&!document.querySelector('dialog[open]'))drawWorks();
@@ -620,7 +826,7 @@ async function runLookup(localOnly=false){
  const seq=catalogueRev,valid=()=>seq===catalogueRev&&$('describeBox').open&&$('metaCover').value===b.id;
  $('lookup').disabled=true;$('metadataStatus').dataset.error='false';
  try{
-  const result=await queryTitles(b,query,valid,message=>{if(valid())$('metadataStatus').textContent=message});
+  const result=await queryTitles(b,query,valid,message=>{if(valid())$('metadataStatus').textContent=message},localOnly);
   if(valid()&&result)presentLookup(result,seq)
  }finally{if(valid())$('lookup').disabled=false}
 }
@@ -895,7 +1101,7 @@ function drawHistory(){
  list.replaceChildren();
  if(!recent.length){list.append(node('p','','还没有阅读记录'));return}
  for(const w of recent){
-  const e=w.resume,b=e.b,online=loc(b).online;
+  const e=w.resume,b=e.b,online=canRead(w,e);
   const title=node('b','',w.name),meta=node('small','',[w.episodes.length>1?e.label:'',b.read?'第 '+b.read+' / '+b.pages+' 页':'',online?'':'离线'].filter(Boolean).join(' · '));
   const btn=node('button','recentItem');
   btn.title=online?'继续阅读 · '+w.name:'查看作品 · '+w.name;
@@ -998,8 +1204,8 @@ function mailFields(){
 $('mailProvider').onchange=()=>{$('mailKey').value='';mailFields()};
 $('smtpSecurity').onchange=()=>{$('smtpPort').value=$('smtpSecurity').value==='ssl'?465:587;$('mailKey').value='';mailFields()};
 for(const id of ['smtpHost','smtpPort','mailFrom'])$(id).oninput=()=>{$('mailKey').value='';mailFields()};
-$('openMail').onclick=$('mailSetup').onclick=$('setupForSend').onclick=async()=>{
- const owner=$('locations').open?$('locations'):($('preferenceBox').open?$('preferenceBox'):$('collectionBox'));
+$('directSetup').onclick=$('openMail').onclick=$('mailSetup').onclick=$('setupForSend').onclick=async()=>{
+ const owner=$('directBox').open?$('directBox'):$('locations').open?$('locations'):($('preferenceBox').open?$('preferenceBox'):$('collectionBox'));
  const data=await api('mail-settings');
  if(!owner.open)return;
  savedMail=data;
@@ -1033,6 +1239,7 @@ async function saveMail(clear){
   await api('mail-settings',data);
   $('mailBox').close();
   if(plan?.send&&$('collectionBox').open)await updateRecipient(plan);
+  if(directJob&&$('directBox').open)await loadDirect();
   notify(clear?'已清除发送设置':'设置已保存，未发送邮件')
  }finally{
   $('mailSave').disabled=false;

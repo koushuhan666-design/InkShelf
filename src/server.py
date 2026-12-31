@@ -7,7 +7,7 @@ sys.path[:0]=[str(ROOT),str(ROOT/'packages')]
 from flask import Flask, request, send_file, abort, jsonify
 from PIL import Image, ImageFilter, ImageOps
 from waitress import create_server
-import vault,fcntl,kindle_collections
+import vault,fcntl,kindle_collections,sr_store
 import engine, epub_limit, v4, reader, enrich, kindle_mail
 os.umask(0o077)
 HOME=Path(os.environ.get('INKSHELF_COMMUNITY_HOME',Path.home()/'Library/Application Support/InkShelfCommunity'))
@@ -123,6 +123,7 @@ def init(secret=None):
     instance=(HOME/'.running').open('a+b')
     fcntl.flock(instance,fcntl.LOCK_EX|fcntl.LOCK_NB)
     vault.setup(secret)
+    sr_store.init(HOME)
     index=vault.Index(HOME)
     sessionpath=HOME/'.scratch'
     if sessionpath.is_dir() and not sessionpath.is_symlink():
@@ -134,6 +135,7 @@ def init(secret=None):
     sql('create table if not exists last_jobs(id text primary key, stamp real)')
     sql('create table if not exists variants(member text primary key,groupid text)')
     sql('create table if not exists descriptions(id text primary key,info text)')
+    sql('create table if not exists reader_preference(id integer primary key,version text)')
     sql('create table if not exists reading_modes(key text primary key, direction text, layout text, stamp integer)')
     sql('create table if not exists view_settings(id integer primary key,opts text,stamp integer)')
     sql('create table if not exists offsets(key text primary key,frac real,stamp integer)')
@@ -166,7 +168,7 @@ def preview(img,blur):
         img=img.resize((5,7),Image.Resampling.BOX).resize((240,336),Image.Resampling.BICUBIC).filter(ImageFilter.GaussianBlur(20))
     else:img.thumbnail((560,780))
     buf=io.BytesIO();img.save(buf,'JPEG',quality=89);buf.seek(0);return buf
-def insert(f,loc,priv,title,series,grouping="auto",volume="",ordinal=0):
+def insert(f,loc,priv,title,series,grouping="auto",volume="",ordinal=0,chapter_plan=None):
     ext=Path(f.filename).suffix.lower()
     if ext not in ['.cbz','.zip','.pdf','.epub']:raise Problem('仅支持 EPUB、CBZ、ZIP 和 PDF。')
     root=base(loc)
@@ -195,6 +197,15 @@ def insert(f,loc,priv,title,series,grouping="auto",volume="",ordinal=0):
         base(loc)
         title=check_name(title or Path(f.filename).stem)
         info=enrich.parse(src)
+        if chapter_plan is not None:
+            if not isinstance(chapter_plan,dict) or chapter_plan.get('digest')!=digest:
+                raise Problem('文件已改变，请重新检测章节。')
+            starts=chapter_plan.get('starts')
+            if starts is not None:
+                if (not isinstance(starts,list) or not starts or starts[0]!=1 or
+                    any(type(x)!=int or x<1 or x>pages for x in starts) or starts!=sorted(set(starts))):
+                    raise Problem('章节起始页需从 1 开始，按页码递增。')
+                info['toc']=[dict(page=x,title=f'第 {n} 话') for n,x in enumerate(starts,1)] if len(starts)>1 else []
         if ext=='.pdf':
             result=enrich.pdf_group(title,info.get('pdfTitle'))
             if grouping=='parts':
@@ -318,8 +329,16 @@ def vision_config(data):
         base='http://'+('['+host+']' if ':' in host else host)+':'+str(port_number)+'/v1'
     enabled=data['enabled'] and bool(model.strip())
     if enabled and provider!='local' and not base:raise Problem('请填写 HTTPS 基础地址。')
+    managed=provider=='local' and host=='127.0.0.1' and port_number==1234 and (
+        bool(model.strip()) and data.get('managed') is True)
+    auto_unload=data.get('autoUnload',True)
+    idle=data.get('unloadSeconds',180)
+    if type(auto_unload) is not bool or type(idle) is not int or idle not in (0,60,180,300,600):
+        raise Problem('请选择有效的本机模型卸载时间。')
     return dict(enabled=enabled,host=host,port=port_number,model=model.strip(),
+                autoUnload=auto_unload,unloadSeconds=idle,managed=managed,
                 autoSfw=data.get('autoSfw') is True,autoNsfw=data.get('autoNsfw') is True,
+                aiSfw=data.get('aiSfw') is True,aiNsfw=data.get('aiNsfw') is True,
                 provider=provider,base=base,keySaved=provider!='local' and data.get('keySaved') is True)
 
 def vision_preferences():
@@ -351,6 +370,9 @@ def vision_save():
     if not isinstance(secret,str) or len(secret)>2048 or (secret and not re.fullmatch('[!-~]+',secret)):raise Problem('请检查 API 密钥格式。')
     with changes:
         old=vision_preferences()
+        # Other providers cannot overwrite the local lifecycle preferences.
+        if not data['managed']:
+            for k in ('autoUnload','unloadSeconds'):data[k]=old[k]
         data['keySaved']=False
         if data['provider']!='local' and data['base']:
             ident=credential(data)
@@ -425,11 +447,21 @@ def vision_models():
     if not isinstance(request.json,dict):abort(400)
     selected=vision_port(request.json.get('port'))
     host=vision_host(request.json.get('host',''))
+    local=host=='127.0.0.1' and selected==1234
+    disk=[]
+    if local:
+        try:disk=cover_vlm.disk_list()
+        except Exception:pass
     try:
         with cover_vlm.session() as s:
             models=cover_vlm.models(s,selected,host)
-    except Exception:raise Problem('无法读取模型列表。请检查服务是否启动、IP、端口和 /v1/models 接口。')
-    return dict(models=models)
+    except Exception:
+        if not disk:raise Problem('无法读取模型列表。请检查模型是否已下载、服务 IP 和端口。')
+        models=[]
+    if not local:return dict(models=models)
+    # Do not offer an already loaded alias as a different model that would fail after its TTL.
+    known={x[k] for x in disk for k in ('modelKey','id','alias') if x.get(k)}
+    return dict(models=[m for m in models if m not in known and not m.startswith(cover_vlm.JOB_PREFIX)],installed=disk)
 
 @route('catalogue','POST')
 def catalogue():
@@ -468,13 +500,16 @@ def first_title(i):
             suggestion=remote_title(page,conf,secret,validate)
             validate()
             return suggestion
-        result=cover_vlm.recognize(page,port=conf['port'],model=conf['model'],host=conf['host'])
+        result=cover_vlm.recognize(page,port=conf['port'],model=conf['model'],host=conf['host'],
+                                   unload_seconds=conf['unloadSeconds'] if conf['autoUnload'] else None,managed=conf['managed'])
     except Problem:raise
     except Exception:raise Problem('无法连接识图服务或读取结果，请检查服务设置。' if remote else '本地 AI 无法读取第一页，已保留原书名。')
     validate()
     if not result.get('verified'):
-        raise Problem(result.get('reason') or '无法确认第一页标题，已保留原书名。')
-    return dict(name=check_name(result['title'])[:80],original=result.get('original_title','')[:100])
+        raise Problem((result.get('reason') or '无法确认第一页标题，已保留原书名。')+result.get('warning',''))
+    item=dict(name=check_name(result['title'])[:80],original=result.get('original_title','')[:100])
+    if result.get('warning'):item['warning']=result['warning']
+    return item
 
 @route('describe/<i>','POST')
 def describe(i):
@@ -531,6 +566,7 @@ def books():
         r['info']=allmeta.get(r['id'],{})
         r['info'].pop('fingerprints',None)
         r['info'].pop('manifest',None)
+        r['info']['toc']=enrich.chapters(r['info'],r['pages'])
         if r['demo']:
             r['info'].setdefault('summary',enrich.samples.get(r['id'],''))
             r['info'].setdefault('author','墨架试读集')
@@ -545,7 +581,30 @@ def books():
     locs=sql('select * from locations order by rowid')
     for x in locs:x['online']=ishere(x)
     opts=vision_preferences()
-    return dict(books=rows,locations=locs,demos=demos,visionEnabled=opts['enabled'],visionProvider=opts['provider'],visionBase=opts['base'],autoQueries=dict(sfw=opts['autoSfw'],nsfw=opts['autoNsfw']))
+    preference=sql('select version from reader_preference where id=1')
+    version=preference[0]['version'] if preference else 'made'
+    # Project a finished volume's last position into the series without overwriting the original bookmark.
+    if version=='made':
+        byid={b['id']:b for b in rows}
+        for owner in rows:
+            for f in owner['exports']:
+                pos=positions.get(owner['id']+':'+f['name'])
+                if not pos or not f.get('master',True) or re.search(r'-(?:网传|邮件)(?:-第\d+册|Q\d+)\.epub$',f['name']):continue
+                ranges=f.get('selection')
+                if not ranges and len(f.get('members',[]))<=1 and f.get('chapters',1)==1 and not owner['info']['toc']:
+                    ranges=[[owner['id'],1,owner['pages'],1,f['pages']]]
+                for i,a,z,u,v in ranges or []:
+                    b=byid.get(i)
+                    if b and u<=pos['page']<=v and pos['stamp']>b['stamp']:
+                        b.update(stamp=pos['stamp'],read=a+round((pos['page']-u)*(z-a)/max(1,v-u)))
+    return dict(books=rows,readerVersion=version,locations=locs,demos=demos,visionEnabled=opts['enabled'],visionProvider=opts['provider'],visionBase=opts['base'],autoAI=dict(sfw=opts['aiSfw'],nsfw=opts['aiNsfw']),autoQueries=dict(sfw=opts['autoSfw'],nsfw=opts['autoNsfw']))
+@route('reader-version','POST')
+def reader_version():
+    value=request.json.get('version')
+    if value not in ('made','original'):abort(400)
+    sql('insert or replace into reader_preference values(1,?)',value)
+    return dict(ok=True)
+
 @route('prefs','POST')
 def prefs():
     sql('update prefs set demos=?',int(request.json.get('demos') is True));return dict(ok=True)
@@ -564,10 +623,30 @@ def choose():
 def pdf_names():
     return dict(rows=[enrich.pdf_group(Path(n).stem) for n in request.json['names']])
 
+@route('import-scan','POST')
+def scan_import():
+    rows=[]
+    for f in request.files.getlist('books'):
+        ext=Path(f.filename).suffix.lower()
+        if ext not in ('.pdf','.epub','.zip','.cbz'):abort(400)
+        try:
+            with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-scan-') as tmp:
+                src=vault.Asset(Path(tmp),'scan'+ext)
+                digest=src.put(f.stream)
+                count=reader.info(src)[0]
+                if not count:raise ValueError()
+                toc=enrich.chapters(enrich.parse(src),count)
+                rows.append(dict(pages=count,starts=[e['page'] for e in toc] or [1],digest=digest))
+        except Exception:rows.append(dict(error='读取失败，请检查文件格式和磁盘空间。'))
+    return dict(rows=rows)
+
 @route('import','POST')
 def upload():
     files=request.files.getlist('books')
     if not files or request.form.get('mode') not in ('sfw','nsfw'):abort(400)
+    try:plans=json.loads(request.form['chapterPlans']) if 'chapterPlans' in request.form else [None]*len(files)
+    except ValueError:abort(400)
+    if not isinstance(plans,list) or len(plans)!=len(files):abort(400)
     ids=[];failed=[]
     with changes:
         loc=active()
@@ -577,7 +656,7 @@ def upload():
         series=request.form.get('series','').strip()
         if grouping=='parts' and not series:raise Problem('请先填写这几份 PDF 所属的作品名。')
         for ordinal,f in enumerate(files,1):
-            try:ids.append(insert(f,loc,request.form['mode']=='nsfw',request.form.get('title','') if len(files)==1 else '',series,grouping,request.form.get('volume','').strip()[:40],ordinal))
+            try:ids.append(insert(f,loc,request.form['mode']=='nsfw',request.form.get('title','') if len(files)==1 else '',series,grouping,request.form.get('volume','').strip()[:40],ordinal,plans[ordinal-1]))
             except Problem as e:failed.append(f.filename+' · '+str(e))
             except Exception:failed.append(f.filename+' · 读取失败，请检查文件格式、磁盘空间及网盘连接。')
         if ids and request.form.get('attach'):
@@ -634,7 +713,7 @@ def open_read(src,title,identity,private=None):
     settings=json.loads(prefs[0]['opts']) if prefs else {}
     # The older reader saved its layout globally. Never inherit it across unrelated books.
     settings.pop('layout',None);settings.pop('direction',None)
-    owner=sql('select series,demo,private from books where id=?',identity)
+    owner=sql('select series,demo,private from books where id=?',identity.split(':',1)[0])
     series=owner[0]['series'] if owner else ''
     if series:
         style=sql('''select m.direction,m.layout from reading_modes m join books b on b.id=m.key
@@ -644,7 +723,7 @@ def open_read(src,title,identity,private=None):
     if style:settings.update(style[0])
     detected=enrich.reading_style(src,series+' '+title)
     offset=sql('select frac from offsets where key=?',identity)
-    return dict(id=code,title=title,frac=offset[0]['frac'] if offset else 0,toc=enrich.parse(src).get('toc',[]),pages=count,rtl=rtl,kind=src.suffix[1:].upper(),
+    return dict(id=code,title=title,stamp=prev[0]['stamp'] if prev else 0,frac=offset[0]['frac'] if offset else 0,toc=enrich.parse(src).get('toc',[]),pages=count,rtl=rtl,kind=src.suffix[1:].upper(),
                 page=min(count,prev[0]['page']) if prev else 1,settings=settings,detected=detected)
 @route('local','POST')
 def local_file():
@@ -674,18 +753,141 @@ def leaf(code,n):
     if not 1<=n<=count:abort(404)
     if request.args.get('thumb')=='1':
         im=reader.render(src,n);im.thumbnail((180,230));return send_file(preview(im,False),mimetype='image/jpeg')
+    if request.args.get('stored')=='1':
+        try:
+            data=sr_store.Store(src).read(n)
+            session(code)
+            if data:return send_file(io.BytesIO(data),mimetype='image/png')
+        except OSError:pass
     return send_file(reader.jpeg(src,n),mimetype='image/jpeg')
 @route('enhance/<code>/<int:n>/<method>')
 def enhance(code,n,method):
     src,identity,count=session(code)
     if method not in ('anime','fast','balanced') or not 1<=n<=count:abort(404)
+    try:data,state=sr_page(sr_store.Store(src),n,method)
+    except Exception:return {'error':'超分暂不可用'},503
+    session(code)
+    if not data:return '',204
+    resp=send_file(io.BytesIO(data),mimetype='image/png')
+    resp.headers['X-Ink-Cache']=state
+    return resp
+# A single local batch may run alongside reading. Release the GPU between pages.
+_sr_lock=threading.RLock()
+_sr_state=dict(active=False)
+_sr_cancel=threading.Event()
+
+def sr_page(store,n,method,batch=False):
     with enrich.gpu:
-        session(code)
-        try:data=enrich.upscale(src,src.stat().st_mtime_ns,n,method)
-        except Exception:return {'error':'超分暂不可用'},503
-        session(code)
-        if not data:return '',204
-        return send_file(io.BytesIO(data),mimetype='image/jpeg')
+        data=store.read(n,method,prefer=True)
+        if data:return data,'hit'
+        if not store.valid():raise OSError()
+        data=enrich.upscale(store.src,store.version,n,method,sessionpath)
+        if data is None:return None,'large'
+        if not store.valid():raise OSError()
+        try:store.save(n,method,data)
+        except (BufferError,OSError):
+            if batch:raise
+            return data,'memory'
+        return data,'saved'
+
+def sr_plan(d):
+    method=d.get('method')
+    if method not in sr_store.METHODS:abort(400)
+    portions=[]
+    if 'session' in d:
+        src,_,count=session(d['session'])
+        first,last=d.get('first'),d.get('last')
+        if type(first)!=int or type(last)!=int or not 1<=first<=last<=count:abort(400)
+        portions.append((src,first,last))
+    else:
+        entries=d.get('chapters')
+        if not isinstance(entries,list) or not entries:raise Problem('请先选择章节。')
+        selected={};group=None
+        for e in entries:
+            i=e['id']
+            if i not in selected:
+                b=book(i)
+                if b['private'] and (not unlocked.get(i) or d.get('tokens',{}).get(i)!=unlocked[i]):abort(403)
+                key=(b['private'],b['demo'],b['series'].strip().casefold() or i)
+                if group and group!=key:raise Problem('请一次选择同一部作品。')
+                group=key
+                src=folder(b)/b['source']
+                if not src.is_file() or src.is_symlink():raise Problem('原稿不可用，请检查书库。')
+                selected[i]=(src,set(chapter_bounds(b)))
+            src,bounds=selected[i]
+            first,last=e['start'],e['end']
+            if type(first)!=int or type(last)!=int or (first,last) not in bounds:raise Problem('章节已变更，请重新勾选。')
+            bounds.remove((first,last))
+            portions.append((src,first,last))
+    pages=[];stores={};proof=hashlib.sha256(method.encode())
+    for src,first,last in portions:
+        if src not in stores:stores[src]=sr_store.Store(src)
+        store=stores[src]
+        proof.update(f'{store.version}:{first}:{last};'.encode())
+        pages.extend((store,n) for n in range(first,last+1))
+    return pages,method,proof.hexdigest()
+
+@route('sr-plan','POST')
+def sr_info():
+    pages,method,proof=sr_plan(request.json)
+    hits=sum(method in s.available(n) for s,n in pages)
+    return dict(total=len(pages),hits=hits,proof=proof,free=shutil.disk_usage(HOME).free)
+
+def run_sr(pages,method):
+    reason='';done=hits=large=failed=0
+    try:
+        for store,n in pages:
+            if _sr_cancel.is_set():break
+            state='failed'
+            try:
+                _,state=sr_page(store,n,method,True)
+                if state=='hit':hits+=1
+                if state=='large':large+=1
+            except BufferError:
+                reason='本机空间不足，请清理空间后重试';break
+            except OSError:
+                reason='文件已变更或读写失败，请检查书库与可用空间';break
+            except Exception:
+                failed+=1
+            done+=1
+            with _sr_lock:_sr_state.update(done=done,hits=hits,large=large,failed=failed)
+            if state!='hit' and _sr_cancel.wait(.04):break
+    except Exception:reason='处理异常，请重新选择未完成的章节'
+    finally:
+        with _sr_lock:
+            _sr_state.update(active=False,reason=reason,stopped=_sr_cancel.is_set() and done<len(pages))
+
+@route('sr-start','POST')
+def start_sr():
+    with changes,_sr_lock:
+        if _sr_state['active']:raise Problem('已有提前超分任务在运行。')
+        pages,method,proof=sr_plan(request.json)
+        if request.json.get('proof')!=proof:raise Problem('文件或设置已改变，请重新核对。')
+        _sr_cancel.clear()
+        _sr_state.clear()
+        _sr_state.update(active=True,job=uid(),method=method,total=len(pages),done=0,hits=0,large=0,failed=0)
+        threading.Thread(target=run_sr,args=(pages,method),daemon=True).start()
+        return dict(_sr_state)
+
+@route('sr-progress')
+def sr_progress():
+    with _sr_lock:return dict(_sr_state)
+
+@route('sr-stop','POST')
+def stop_sr():
+    with _sr_lock:
+        if _sr_state.get('job')==request.json.get('job') and _sr_state['active']:_sr_cancel.set()
+    return dict(ok=True)
+
+@route('sr-clear','POST')
+def clear_sr():
+    with changes,_sr_lock:
+        if _sr_state['active'] or busy()['busy']:raise Problem('请先停止超分或等待制作完成。')
+        with enrich.gpu:
+            sr_store.usage(clear=True)
+            enrich.upscale.cache_clear()
+    return dict(ok=True)
+
 @route('position/<code>','POST')
 def position(code):
     d=request.json
@@ -751,7 +953,7 @@ def storage():
         loc=location(item['loc']);item['free']=shutil.disk_usage(loc['path']).free if ishere(loc) else None
         item['export']=sum(x['size'] for r in sql('select exports from books where loc=? and demo=0',item['loc']) for x in json.loads(r['exports']))
     cache=sum(p.stat().st_size for p in v4.cache.glob('*.png') if p.is_file())
-    return dict(stats=stats,cache=cache)
+    return dict(stats=stats,cache=cache,srBytes=sr_store.usage())
 @route('clear','POST')
 def clear():
     with changes:
@@ -864,11 +1066,8 @@ def preview_source(i):
     if marks.get(n-1)=='join':raise Problem('本页和上一页拼合，请查看上一页。')
     src=folder(b)/b['source']
     if not src.is_file() or src.is_symlink():raise Problem('原稿不可用，请检查书库。')
-    if d.get('single') is True:
-        if start!=1 or end!=b['pages'] or src.suffix=='.epub':abort(400)
-        images=engine.sources(src,n-1)
-    else:
-        images=(reader.render(src,j,full=True) for j in range(start+n-1,end+1))
+    if d.get('single') is True and (start!=1 or end!=b['pages'] or src.suffix=='.epub'):abort(400)
+    images=engine.sources(src,n-1) if d.get('single') and src.suffix=='.pdf' else (reader.render(src,j,full=True) for j in range(start+n-1,end+1))
     return src,opts,marks,images,n,end-start+1
 
 @route('preview/scan/<i>','POST')
@@ -904,7 +1103,7 @@ def preview_render(i):
         try:
             with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-preview-') as tmp:
                 out=Path(tmp);v4.policy.directory=out
-                page=engine.render(src,out,images=images,marks=marks,trial=trial,reuse=pages,log=lambda _:None,**opts)[0]
+                page=engine.render(src,out,images=images,stored=sr_store.Store(src).gray,first=d['start'],marks=marks,trial=trial,reuse=pages,log=lambda _:None,**opts)[0]
                 k=opts['edition']
                 def encode(name):return base64.b64encode((out/name).read_bytes()).decode('ascii')
                 result=dict(before=encode('before.jpg'),after=encode(k+'1.jpg'),note=page['note'],
@@ -915,6 +1114,10 @@ def preview_render(i):
             v4.policy.directory=None
         preview_cache(token);access(i)
         return result
+
+def reused_note(pages):
+    count=sum(p.get('reused',0) for p in pages)
+    return f' · 复用超分 {count} 页' if count else ''
 
 def progress_meter(total):
     started=time.monotonic()
@@ -936,7 +1139,7 @@ def produce(i,opts,target,reuse=None):
             if msg.startswith(('已处理原稿','已制作','成品','网传','邮件')):sql('update books set progress=? where id=?',msg[:70],i)
         sql("update books set status='制作中',progress='准备页面…' where id=?",i)
         with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-build-') as tmp:
-            tmp=Path(tmp);v4.policy.directory=tmp;pages=engine.render(src,tmp,log=log,reuse=reuse,**opts)
+            tmp=Path(tmp);v4.policy.directory=tmp;pages=engine.render(src,tmp,images=engine.sources(src) if src.suffix=='.pdf' else (reader.render(src,j,full=True) for j in range(1,b['pages']+1)),stored=sr_store.Store(src).gray,log=log,reuse=reuse,**opts)
             k=opts['edition'];rtl=opts['mode']=='rtl'
             title=re.sub(r'[^\w\- ·]','_',b['title'])[:44]+'-'+k+'-'+uid()[:6]
             sql("update books set progress='封装并校验 EPUB…' where id=?",i)
@@ -949,8 +1152,8 @@ def produce(i,opts,target,reuse=None):
             for src in files:
                 dst=dest(b)/src.name
                 digest=vault.copyin(src,dst)
-                records.append(dict(name=dst.name,size=dst.stat().st_size,pages=len(pages),digest=digest))
-            sql("update books set exports=?,status='已完成',progress=? where id=?",json.dumps(records+json.loads(b['exports'])),str(len(pages))+' 页 · EPUBCheck 通过',i)
+                records.append(dict(name=dst.name,size=dst.stat().st_size,pages=len(pages),digest=digest,master=src==master,created=time.time()))
+            sql("update books set exports=?,status='已完成',progress=? where id=?",json.dumps(records+json.loads(b['exports'])),str(len(pages))+' 页 · EPUBCheck 通过'+reused_note(pages),i)
     except Exception as e:
         msg=str(e) if isinstance(e,Problem) else '请检查源文件、剩余空间及存储连接后重试。'
         sql("update books set status='失败',progress=? where id=?",msg,i)
@@ -1013,6 +1216,229 @@ def job_state(ids,status,msg):
             conn.executemany('insert or replace into last_jobs values(?,?)',[(i,stamp) for i in ids])
         conn.executemany('update books set status=?,progress=? where id=?',[(status,msg,i) for i in ids])
 
+def direct_asset(b,name):
+    if b['demo']:raise Problem('样书不支持直发。')
+    if name:
+        entry=next((f for f in visible_exports(b) if f['name']==name),None)
+        if not entry:raise Problem('成品已变更，请重新选择。')
+        src=output_asset(b,entry)
+        digest=entry.get('digest')
+    else:
+        src=folder(b)/b['source']
+        digest=b['digest']
+    if src.suffix.lower()!='.epub' or not digest:raise Problem('请选择可校验的 EPUB。')
+    if not src.is_file() or src.is_symlink():raise Problem('文件不可用，请检查磁盘连接。')
+    return src,digest
+
+def direct_groups(src,cap,ranges=None):
+    # Plan using the uncompressed size of each original image plus XHTML/ZIP overhead.
+    if not ranges and src.stat().st_size<=cap:return []
+    _,files,rtl=reader.info(src)
+    if not files:raise Problem('此 EPUB 含文字排版，不能按原图选章或分册。请使用制作并发送。')
+    groups=[];part=[];used=0
+    with vault.archive(src) as z:
+        if 'META-INF/encryption.xml' in z.namelist():raise Problem('含加密资源，无法按原图分册。')
+        selected={n for a,b in ranges for n in range(a,b+1)} if ranges else None
+        if selected is not None and (not selected or min(selected)<1 or max(selected)>len(files)):raise Problem('请重新核对章节范围。')
+        for n,f in enumerate(files,1):
+            if selected is not None and n not in selected:continue
+            amount=z.getinfo(f).file_size+2048
+            if amount+300000>cap:raise Problem('单页原图超过邮件限额，请改用制作并发送。')
+            if part and used+amount+300000>cap:groups.append(part);part=[];used=0
+            part.append((n,f));used+=amount
+    if part:groups.append(part)
+    return groups
+
+def original_volumes(src,out,stem,cap,progress,ranges=None):
+    parts=direct_groups(src,cap,ranges)
+    if not parts:return [src]
+    rtl=reader.info(src)[2]
+    toc={p['page']:p['title'] for p in enrich.parse(src).get('toc',[])}
+    starts={a:k for k,(a,_) in enumerate(ranges or [],1)}
+    results=[]
+    with vault.archive(src) as z:
+        for index,part in enumerate(parts,1):
+            progress(f'正在原图分册并校验 {index}/{len(parts)} · 未发送')
+            pages=[]
+            name=f'{stem}-第{index:02d}册' if len(parts)>1 else stem+'-选章'
+            for n,path in part:
+                raw=z.read(path)
+                with Image.open(io.BytesIO(raw)) as im:
+                    fmt={'JPEG':'jpg','PNG':'png','GIF':'gif'}.get(im.format)
+                    if not fmt:raise Problem('原图格式不适合直接分册，请改用制作并发送。')
+                    meta=dict(size=im.size,asset=f'image-{n}.{fmt}',ext=fmt)
+                    if ranges and n in starts:meta['chapter']=f'第 {starts[n]} 节 · P{n}'
+                    elif n in toc:meta['chapter']=toc[n]
+                    elif not pages:meta['chapter']=name
+                (out/meta['asset']).write_bytes(raw)
+                pages.append(meta)
+            engine.publish(out,pages,'R',name,rtl)
+            path=out/(name+'.epub')
+            if path.stat().st_size>cap:raise Problem('分册后仍超过限额，请改用制作并发送。')
+            engine.validate(path)
+            results.append(path)
+            for page in pages:(out/page['asset']).unlink()
+    return results
+
+def chapter_bounds(b):
+    meta=sql('select info from descriptions where id=?',b['id'])
+    toc=enrich.chapters(json.loads(meta[0]['info']),b['pages']) if meta else []
+    starts=[x['page'] for x in toc] or [1]
+    return list(zip(starts,[n-1 for n in starts[1:]]+[b['pages']]))
+
+def direct_options(d):
+    rows=d.get('chapters')
+    if not isinstance(rows,list) or not rows:raise Problem('请先勾选章节。')
+    first_book=book(rows[0]['id'])
+    group=[first_book]
+    if first_book['series']:
+        group=[b for b in sql('select * from books where private=? and demo=0',first_book['private'])
+               if b['series'].casefold().strip()==first_book['series'].casefold().strip()]
+    group={b['id']:b for b in group if not b['demo']}
+    variants={v['member']:v['groupid'] for v in sql('select * from variants')}
+    def identity(i,a,z):return (variants.get(i,i),a,z)
+    wanted={};bounds={}
+    for row in rows:
+        i,a,z=row['id'],row['start'],row['end']
+        if i not in group or type(a)!=int or type(z)!=int:raise Problem('请选择同一作品中的章节。')
+        if i not in bounds:bounds[i]=set(chapter_bounds(group[i]))
+        k=identity(i,a,z)
+        if (a,z) not in bounds[i] or k in wanted:raise Problem('章节有变化，请重新选择。')
+        wanted[k]=group[i]['pages']
+    originals=[];exports=[]
+    for i,b in group.items():
+        def add(pool,name,coverage,total):
+            matched={k:rg for k,rg in coverage if k in wanted}
+            if not matched or (b['status'] in ('排队中','制作中') and not d.get('reading')):return
+            try:
+                src,_=direct_asset(b,name)
+                size=src.stat().st_size
+            except (OSError,Problem,ValueError):return
+            pool.append((i,name,size,total,matched))
+        if b['source'].lower().endswith('.epub'):
+            coverage=[(k,k[1:]) for k,pages in wanted.items() if k[0]==variants.get(i,i) and pages==b['pages']]
+            add(originals,'',coverage,b['pages'])
+        for f in visible_exports(b):
+            # Legacy split volumes have no safe reverse mapping to original chapters.
+            if not f.get('master',True) or re.search(r'-(?:网传|邮件)(?:-第\d+册|Q\d+)\.epub$',f['name']):continue
+            if f.get('selection'):
+                coverage=[(identity(j,a,z),(u,v)) for j,a,z,u,v in f['selection'] if j in group]
+            else:
+                members=f.get('members',[i])
+                if len(members)!=f.get('chapters',1) or not all(j in group for j in members):continue
+                if 'members' not in f:
+                    keys=[identity(i,a,z) for a,z in chapter_bounds(b)]
+                else:
+                    if any(len(chapter_bounds(group[j]))!=1 for j in members):continue
+                    keys=[identity(j,1,group[j]['pages']) for j in members]
+                if len(keys)>1:
+                    if not set(keys)<=wanted.keys():continue
+                    # Only the full set is known for old compilations.
+                    coverage=[(key,(1,f['pages'])) for key in keys]
+                else:coverage=[(keys[0],(1,f['pages']))]
+            add(exports,f['name'],coverage,f['pages'])
+    created={(i,f['name']):f.get('created',0) for i,b in group.items() for f in json.loads(b['exports'])}
+    exports.sort(key=lambda item:created.get(item[:2],0),reverse=True)
+    choices=[]
+    for pool in (exports+originals,originals+exports):
+        left=set(wanted);entries=[]
+        for i,name,size,total,match in pool:
+            keys=[k for k in wanted if k in left and k in match]
+            if not keys or (len(match)>1 and len(set(match.values()))==1 and len(keys)!=len(match)):continue
+            ranges=sorted(set(match[k] for k in keys))
+            complete=ranges[0][0]==1 and ranges[-1][1]==total and all(x[1]+1==y[0] for x,y in zip(ranges,ranges[1:]))
+            if not complete and not name:
+                try:
+                    if not reader.info(direct_asset(group[i],name)[0])[1]:continue
+                except Exception:continue
+            entries.append((list(wanted).index(keys[0]),dict(id=i,filename=name,size=size,ranges=[] if complete else [list(r) for r in ranges])))
+            left.difference_update(keys)
+            if not left:break
+        result=[e for _,e in sorted(entries,key=lambda x:x[0])]
+        if not left and result not in choices:choices.append(result)
+    return choices
+
+@route('direct-options','POST')
+def available_direct():
+    return dict(choices=direct_options(request.json))
+
+def direct_plan(d):
+    entries=d.get('entries')
+    if not entries or entries not in direct_options(d):raise Problem('文件或章节已变化，请重新选择。')
+    account=recipient()
+    if not account['address']:return dict(address='')
+    plans=[]
+    for item in entries:
+        i=item['id'];name=item['filename'];b=book(i)
+        if b['private'] and (not unlocked.get(i) or d.get('tokens',{}).get(i)!=unlocked[i]):abort(403)
+        if b['status'] in ('制作中','排队中'):raise Problem('这本书已在队列中。')
+        src,digest=direct_asset(b,name)
+        parts=direct_groups(src,account['limit']*1000000,item['ranges'])
+        stem=Path(name).stem if name else b['title']
+        stem=re.sub(r'[^\w\- ·]','_',stem)[:68].strip() or '墨架'
+        plans.append(dict(**item,count=len(parts) or 1,repack=bool(parts),stem=stem,digest=digest,private=bool(b['private'])))
+    return dict(**account,plans=plans,count=sum(p['count'] for p in plans),split=any(p['count']>1 for p in plans),
+                partial=any(p['ranges'] for p in plans),chapters=d.get('chapters',[]))
+
+@route('direct-info','POST')
+def direct_info():
+    try:return direct_plan(request.json)
+    except (KeyError,ValueError):raise Problem('EPUB 已更改或无法读取，请核对原文件。')
+
+def deliver_existing(ids,plan,archive):
+    done=0
+    def progress(msg):job_state(ids,'制作中',msg)
+    try:
+        progress('发送前正在校验 EPUB · 未发送')
+        with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-direct-') as directory:
+            queue=[]
+            for idx,item in enumerate(plan['plans']):
+                tmp=Path(directory)/str(idx);tmp.mkdir()
+                i=item['id'];b=book(i)
+                src,digest=direct_asset(b,item['filename'])
+                stem=item['stem']
+                snapshot=tmp/(stem+'.epub')
+                h=hashlib.sha256()
+                with src.open('rb') as source,snapshot.open('xb') as target:
+                    while block:=source.read(1024*1024):
+                        h.update(block);target.write(block)
+                if h.hexdigest()!=item['digest'] or digest!=item['digest']:raise Problem('EPUB 内容与书库记录不符，已停止发送。')
+                parts=original_volumes(snapshot,tmp,stem,plan['limit']*1000000,progress,item['ranges'])
+                if len(parts)!=item['count'] or (parts[0]!=snapshot)!=item['repack']:raise Problem('分册数量已变更，请重新确认。')
+                queue.extend((i,f) for f in parts)
+            for n,(i,f) in enumerate(queue,1):
+                account=recipient()
+                if any(account.get(k)!=plan[k] for k in ('sender','address','limit')):raise Problem('发件或收件配置已更改，请重新确认。')
+                progress(f'发送第 {n}/{len(queue)} 册 · 已提交 {done} 册')
+                try:receipt=kindle_mail.deliver(f,lambda _:None,plan['address'])
+                except Exception:receipt='提交结果未知，请先核对已发送邮件。'
+                if not receipt.startswith('发件服务器已接受邮件'):raise Problem(receipt)
+                done+=1
+                if archive:
+                    try:archives.accepted(i,f.stem,archive)
+                    except Exception:raise Problem('邮件已接受，自动归档失败，请勿重复发送。')
+            job_state(ids,'已完成',f'发件服务器已接受 {done} 册 · '+('已安排自动归档' if archive else 'Kindle 入库待确认'))
+    except Exception as e:
+        msg=str(e) if isinstance(e,Problem) else '请检查 EPUB、可用空间及书库连接。'
+        job_state(ids,'发送未完成',f'已提交 {done}/{plan["count"]} 册 · '+msg)
+
+@route('direct-send','POST')
+def direct_send():
+    data=request.json
+    with changes:
+        plan=direct_plan(data)
+        if not plan.get('address') or not plan.get('sender') or data.get('approved')!=plan:
+            raise Problem('发送信息已变化，请重新确认。')
+        archive=''
+        if data.get('autoArchive') is True:
+            raw=data.get('archiveName')
+            if not isinstance(raw,str) or not raw.strip() or len(raw)>80 or not raw.isprintable():raise Problem('请核对收藏夹名称。')
+            archive=raw.strip()
+        ids=list(dict.fromkeys(p['id'] for p in plan['plans']))
+        job_state(ids,'排队中','等待发送 EPUB')
+        run.submit(deliver_existing,ids,plan,archive)
+    return dict(ok=True)
+
 def make_collection(items,opts,target,title,mail,archive_name="",reuse=None):
     anchor=items[0][0]
     ids=list(dict.fromkeys(it[0]['id'] for it in items))
@@ -1026,7 +1452,7 @@ def make_collection(items,opts,target,title,mail,archive_name="",reuse=None):
         name=safe+'-'+k+'-'+uid()[:12]
         with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-build-') as tmp:
             tmp=Path(tmp);pages=[];v4.policy.directory=tmp
-            completed=0
+            completed=0;selection=[]
             meter=progress_meter(sum(e-s+1 for _,s,e,_,_ in items))
             for j,(b,start,end,label,marks) in enumerate(items,1):
                 src=folder(b)/b['source']
@@ -1036,11 +1462,12 @@ def make_collection(items,opts,target,title,mail,archive_name="",reuse=None):
                 def log(msg):
                     if msg.startswith('已处理原稿'):progress(prefix+meter(completed+int(msg.split()[1])))
                 images=(reader.render(src,n,full=True) for n in range(start,end+1))
-                chunk=engine.render(src,group,images=images,log=log,marks=marks,reuse=reuse,**opts)
+                chunk=engine.render(src,group,images=images,stored=sr_store.Store(src).gray,first=start,log=log,marks=marks,reuse=reuse,**opts)
                 completed+=end-start+1
                 chunk[0]['chapter']=label
                 for n,page in enumerate(chunk,1):
                     page['asset']=f'{j}/{k}{n}.jpg'
+                selection.append([b['id'],start,end,len(pages)+1,len(pages)+len(chunk)])
                 pages.extend(chunk)
                 for preview_file in group.glob('o*.jpg'):preview_file.unlink()
             progress('正在校验 EPUB · '+str(len(pages))+' 页')
@@ -1055,9 +1482,9 @@ def make_collection(items,opts,target,title,mail,archive_name="",reuse=None):
                 dst=dest(anchor)/f.name
                 digest=vault.copyin(f,dst)
                 records.append(dict(name=f.name,size=f.stat().st_size,pages=reader.info(f)[0],digest=digest,
-                                    members=ids,privacy=anchor['private'],created=time.time(),chapters=count))
+                                    members=ids,privacy=anchor['private'],created=time.time(),chapters=count,master=f==master,selection=selection if f==master else []))
             sql('update books set exports=? where id=?',json.dumps(records+json.loads(anchor['exports'])),anchor['id'])
-            result=f'已制作 {count} 话 · {len(pages)} 页 · EPUBCheck 通过'
+            result=f'已制作 {count} 话 · {len(pages)} 页 · EPUBCheck 通过'+reused_note(pages)
             if mail:
                 # Only submit the checked temporary files, never a copy that could change on a sync drive.
                 send=parts or [master]
@@ -1116,7 +1543,7 @@ def collection():
                 src=folder(b)/b['source']
                 if not src.is_file() or src.is_symlink():raise Problem('原稿不可用，请检查存储位置。')
                 meta=sql('select info from descriptions where id=?',i)
-                toc=json.loads(meta[0]['info']).get('toc',[]) if meta else []
+                toc=enrich.chapters(json.loads(meta[0]['info']),b['pages']) if meta else []
                 starts=[x['page'] for x in toc] if len(toc)>1 else [1]
                 cache[i]=(b,dict(zip(starts,[n-1 for n in starts[1:]]+[b['pages']])))
             b,ranges=cache[i]

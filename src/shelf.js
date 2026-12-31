@@ -38,8 +38,8 @@ function conceal(){
 }
 function setMode(m){
  if(uploading&&m!=='sfw')return;
- discardLookups();closeHistory();workList=[];clearCovers();chosenEpisodes.clear();workId=null;$('home').hidden=false;$('workView').hidden=true;$('workArt').replaceChildren();$('episodes').replaceChildren();rev++;conceal();document.querySelectorAll('dialog[open]').forEach(b=>b.close());
- $('workNames').replaceChildren();$('fileLinks').replaceChildren();$('archiveList').replaceChildren();
+ closeQuick();discardLookups();closeHistory();workList=[];clearCovers();chosenEpisodes.clear();workId=null;$('home').hidden=false;$('workView').hidden=true;$('workArt').replaceChildren();$('episodes').replaceChildren();rev++;conceal();document.querySelectorAll('dialog[open]').forEach(b=>b.close());
+ $('workNames').replaceChildren();$('archiveList').replaceChildren();
  $('workTitle').textContent=$('author').textContent=$('summary').textContent=$('crumb').textContent='';
  $('grid').replaceChildren();$('toast').hidden=true;books=[];mode=m;$('search').value='';files=[];
  $('sfw').classList.toggle('active',m==='sfw');$('nsfw').classList.toggle('active',m==='nsfw');
@@ -66,7 +66,8 @@ async function refresh(){
  const seq=++refreshId;
  let v=await api('books?mode='+mode);if(seq!==refreshId)return;
  const changed=JSON.stringify([v.books,v.locations,v.demos])!==JSON.stringify([books,roots,demos]);
- books=v.books;roots=v.locations;demos=v.demos;autoQueries=v.autoQueries||autoQueries;showLookupState(v.visionEnabled,v.visionProvider,v.visionBase);
+ if(!changing)readerVersion=v.readerVersion||'made';
+ books=v.books;roots=v.locations;demos=v.demos;autoQueries=v.autoQueries||autoQueries;autoAI=v.autoAI||autoAI;showLookupState(v.visionEnabled,v.visionProvider,v.visionBase);
  if(changed||(!workId&&!$('grid').children.length))draw();
  processImports();
  if(current){current=books.find(b=>b.id===current.id);if(!current)$('details').close();else if(changed)buildInfo()}
@@ -94,6 +95,7 @@ async function locations(){
   btn.onclick=async()=>{if(!r.online)return locations();await api('location',{id:r.id});await locations()};
   item.append(info,btn);$('roots').append(item)
  }
+ $('srSize').textContent='超分缓存　'+size(stats.srBytes||0);$('srClear').disabled=!stats.srBytes;
  $('cacheSize').textContent='去纹缓存　'+size(stats.cache);$('clean').disabled=!stats.cache;
 }
 $('disk').onclick=$('change').onclick=$('importChange').onclick=locations;
@@ -102,22 +104,70 @@ window.receiveFolder=path=>{if(!$('locations').open)return;chosenPath=path;$('pa
 $('cancelPick').onclick=()=>$('pickConfirm').hidden=true;
 $('confirmPick').onclick=async()=>{if(!chosenPath)return;await api('location',{path:chosenPath});chosenPath='';await locations()};
 $('clean').onclick=async()=>{if(confirm('仅清理去纹缓存？原稿和成品会保留。')){await api('clear',{});await locations()}};
+let scans=new Map(),scanReady=false;
+function resetScan(){
+ scans.clear();scanReady=false;$('scanBox').hidden=true;$('scanRows').replaceChildren();$('scanHelp').textContent='';
+}
+$('importBox').addEventListener('close',()=>{if(!$('importBox').open){files=[];$('files').value='';resetScan()}});
+function countScans(){
+ let count=0,pages=0,error='';
+ for(const f of files){
+  const r=scans.get(f);
+  if(!r||r.error){error='请重新选择可读取的漫画。';continue}
+  const custom=r.select.value==='custom';r.input.hidden=!custom;
+  const starts=custom?r.input.value.trim().split(/[，,、\s]+/).map(Number):r.select.value==='whole'?[1]:null;
+  const ok=!custom||(starts[0]===1&&starts.every((x,i)=>Number.isInteger(x)&&x<=r.pages&&(!i||x>starts[i-1])));
+  if(!ok)error='起始页从 1 开始，按递增顺序填写，不能超过总页数。';
+  r.plan={digest:r.digest,starts};count+=(starts||r.starts).length;pages+=r.pages
+ }
+ scanReady=!error&&files.length>0;
+ $('importScanSummary').textContent=files.length+' 个文件'+(error?' · 请核对章节':' · 预计 '+count+' 章 · '+pages+' 页');
+ $('scanBox').classList.toggle('invalid',!!error);
+ $('scanHelp').textContent=error||(files.length>1?'属于同一部漫画时，填写上方作品名。重复版本会合并。':'请核对章节数，再点下方导入。');
+ showDest()
+}
+async function scanFiles(list){
+ resetScan();$('scanBox').hidden=false;
+ $('importScanSummary').textContent='正在本机检测 '+list.length+' 个文件的章节…';
+ const order=list.slice(),form=new FormData();for(const f of order)form.append('books',f);
+ try{
+  const {rows}=await api('import-scan',form);
+  if(files!==list||!$('importBox').open)return;
+  rows.forEach((r,i)=>{
+   const f=order[i],row=node('div');scans.set(f,r);r.row=row;
+   row.append(node('div','',f.name+' · '+(r.error||r.pages+' 页')));
+   if(r.error)return;
+   const sel=r.select=node('select'),input=r.input=node('input');
+   sel.ariaLabel='章节识别 · '+f.name;
+   if(r.starts.length>1)sel.add(new Option('按目录分为 '+r.starts.length+' 章','auto'));
+   sel.add(new Option(r.starts.length>1?'整个文件算 1 章':'未检测到分章 · 算 1 章','whole'));
+   if(r.pages>1)sel.add(new Option('自定义每章起始页','custom'));
+   input.value=r.starts.join(', ');input.ariaLabel='每章起始页，用逗号分隔';input.placeholder='例如 1, 21, 43';
+   const hint=node('small','','每章的第一页，例如 1, 21, 43');
+   sel.onchange=()=>{hint.hidden=sel.value!=='custom';countScans()};hint.hidden=true;
+   input.oninput=countScans;row.append(sel,hint,input)
+  });
+  for(const f of files)$('scanRows').append(scans.get(f).row);
+  countScans()
+ }catch(e){if(files===list)$('importScanSummary').textContent='检测失败，请重新选择文件。'+e.message}
+}
+
 function showDest(){
  const r=active();$('importPath').textContent='保存到 '+r.path+(r.online?'':'（离线）');
- $('submit').disabled=!files.length||!r.online||uploading;
+ $('submit').disabled=!files.length||!r.online||uploading||!scanReady;
 }
 function beginImport(){
  if(uploading)return notify('正在导入，请稍候。');
  clearCovers();
  $('pdfOptions').hidden=true;$('pdfMode').value='auto';$('pdfVolume').value='';$('importSeries').disabled=false;
- files=[];$('files').value='';$('importName').value='';$('importSeries').value=activeWork()?.name||'';$('single').hidden=true;
+ resetScan();files=[];$('files').value='';$('importName').value='';$('importSeries').value=activeWork()?.name||'';$('single').hidden=true;
  $('pick').querySelector('b').textContent='选择或拖入漫画';$('importMode').value=mode;$('importSeries').setAttribute('list','workNames');updateImportQuery();
  showDest();modal('importBox')
 }
 function accept(list){
  if(!list.length)return;
  if(list.some(f=>!f.size||!/[.](epub|pdf|zip|cbz)$/i.test(f.name))||list.reduce((s,f)=>s+f.size,0)>=4*1024**3)return notify('请选择非空 EPUB、PDF、ZIP 或 CBZ，合计小于 4 GB。');
- files=list;previewPDFs(list);$('single').hidden=list.length!==1;$('importName').value=files[0].name.replace(/[.][^.]+$/,'');
+ files=list;scanFiles(list);previewPDFs(list);$('single').hidden=list.length!==1;$('importName').value=files[0].name.replace(/[.][^.]+$/,'');
  $('pick').querySelector('b').textContent=files.length===1?files[0].name:files.length+' 个文件 · '+size(files.reduce((s,f)=>s+f.size,0));showDest()
 }
 $('add').onclick=beginImport;$('pick').onclick=()=>$('files').click();$('files').onchange=e=>accept([...e.target.files]);
@@ -126,9 +176,10 @@ document.ondragleave=e=>{if(!e.relatedTarget)document.body.classList.remove('dra
 document.ondrop=e=>{e.preventDefault();document.body.classList.remove('drag');if(uploading||document.querySelector('dialog[open]:not(#importBox)'))return;if(!$('importBox').open)beginImport();accept([...e.dataTransfer.files])};
 $('importBox').oncancel=e=>{if(uploading)e.preventDefault()};
 $('submit').onclick=async()=>{
- if(uploading||!files.length)return;
- const requestRev=rev,d=new FormData(),target=$('importMode').value,online=$('importOnline').checked,policy=activeAI;
+ if(uploading||!files.length||!scanReady)return;
+ const requestRev=rev,d=new FormData(),target=$('importMode').value,online=$('importOnline').checked,policy={...activeAI,online,ai:activeAI.enabled&&$('importAI').checked};
  for(const f of files)d.append('books',f);
+ d.append('chapterPlans',JSON.stringify(files.map(f=>scans.get(f).plan)));
  if(!$('pdfOptions').hidden){d.append('pdfMode',$('pdfMode').value);d.append('volume',$('pdfVolume').value)}
  if(($('pdfOptions').hidden||$('pdfMode').value!=='apart')&&activeWork()&&activeWork().books.length===1&&!activeWork().demo&&!activeWork().cover.series&&$('importSeries').value.trim()===activeWork().name&&target===mode)d.append('attach',activeWork().cover.id);
  d.append('title',$('importName').value.trim());d.append('mode',target);d.append('series',$('importSeries').value);d.append('loc',active().id);
@@ -137,13 +188,13 @@ $('submit').onclick=async()=>{
  try{
   const r=await api('import',d);
   if(requestRev!==rev){await refresh();return}
-  if(r.ids.length){files=[];$('files').value='';$('importBox').close();$('search').value='';await refresh();draw();if(online&&requestRev===rev)enqueueImports(r.ids,target,policy)}
+  if(r.ids.length){files=[];$('files').value='';$('importBox').close();$('search').value='';await refresh();draw();if((online||policy.ai)&&requestRev===rev)enqueueImports(r.ids,target,policy)}
   const report='已导入 '+r.ids.length+' 个文件'+(r.paired?'，其中 '+r.paired+' 个已归入同一话的不同版本':'');
   if(requestRev!==rev)return;
   if(target==='nsfw'&&mode!=='nsfw')return notify(report+' · 秘密书架，未导入 '+r.failed.length+' 个文件');
   if(r.failed.length||r.notices?.length){$('reason').textContent=report+'。\n'+r.failed.concat(r.notices||[]).join('\n');modal('report')}
   else notify(report+' · '+(target==='nsfw'?'秘密书架':'普通书架'))
- }finally{uploading=false;importDisclosure();controls.forEach(e=>e.disabled=false);showDest()}
+ }finally{uploading=false;importDisclosure();controls.forEach(e=>e.disabled=false);$('importAI').disabled=!activeAI.enabled;showDest()}
 };
 function editBook(b){
  clearCovers();
@@ -276,6 +327,7 @@ async function previewPDFs(list){
  pdfGuesses=new Map(pdf.map((f,j)=>[f,r.rows[j]]));drawPDFs()
 }
 function drawPDFs(){
+ for(const f of files)if(scans.has(f))$('scanRows').append(scans.get(f).row);
  if($('pdfOptions').hidden)return;
  const parts=$('pdfMode').value==='parts',apart=$('pdfMode').value==='apart';
  $('pdfVolumeLabel').hidden=!parts;$('importSeries').disabled=apart;

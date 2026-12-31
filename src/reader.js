@@ -17,11 +17,12 @@ function panel(id,button){
  if(show){$(id).hidden=false;$(button).classList.add('on')}
  return show
 }
-function url(n){return 'leaf/'+volume.id+'/'+n}
+function physicalPage(n){return +n+(volume.base||0)}
+function url(n){return 'leaf/'+volume.id+'/'+physicalPage(n)}
 function saveRead(closed=false){
  clearTimeout(saveTimer);if(!volume)return;
  readingStamp=Math.max(Date.now(),readingStamp+1);
- return api('position/'+volume.id,{page:at,frac:scrolling()?offset:0,settings:prefs,closed,stamp:readingStamp}).catch(()=>{if(rd.open&&!closed)notify('阅读进度保存失败')})
+ return api('position/'+volume.id,{page:physicalPage(at),frac:scrolling()?offset:0,settings:prefs,closed,stamp:readingStamp}).catch(()=>{if(rd.open&&!closed)notify('阅读进度保存失败')})
 }
 function scheduleSave(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveRead(),210)}
 function pagesAt(n){return dual()&&n>1&&n<volume.pages?[n,n+1]:[n]}
@@ -31,7 +32,7 @@ function episodes(){
 }
 function syncPageBar(){
  if(!volume)return;
- const list=episodes(),idx=list.findIndex(e=>(!story||e.variants.some(b=>b.id===sourceBook?.id))&&e.start<=at&&at<=e.end);
+ const list=episodes(),idx=volume.episodeIndex??list.findIndex(e=>(!story||e.variants.some(b=>b.id===sourceBook?.id))&&e.start<=at&&at<=e.end);
  activeChapter=Math.max(0,idx);
  const ep=list[activeChapter],several=list.length>1;
  $('chapterLabel').textContent=ep&&several?'›　'+numberLabel(activeChapter)+'　'+ep.label:'';
@@ -40,7 +41,7 @@ function syncPageBar(){
  $('lastChapter').disabled=!activeChapter;
  $('nextChapter').disabled=activeChapter>=list.length-1;
  const range=pagesAt(at);
- $('nextCTA').hidden=scrolling()||!several||$('nextChapter').disabled||range.at(-1)<ep.end;
+ $('nextCTA').hidden=scrolling()||!several||$('nextChapter').disabled||range.at(-1)<(volume.made?volume.pages:ep.end);
  $('prevLeaf').disabled=at===1&&!activeChapter;
  $('nextLeaf').disabled=range.at(-1)===volume.pages&&$('nextChapter').disabled;
  if(document.activeElement!==$('at'))$('at').value=at;
@@ -58,26 +59,82 @@ async function readBook(b,output='',start=0,w=null){
  try{
   await auth(b);
   const v=await api(link('read/'+b.id,b.id),{output});
-  if(rev===detailNonce)startReading(v,b,output?null:w,start)
+  v.output=!!output;if(rev===detailNonce)startReading(v,b,output?null:w,start)
  }finally{changing=false}
+}
+let readerVersion='made';
+function canRead(w,e){
+ return loc(e.b).online||(readerVersion==='made'&&w.books.some(b=>loc(b).online&&b.exports.some(f=>(f.members||[b.id]).some(i=>e.variants.some(v=>v.id===i)))))
+}
+function mapPage(page,start,end,a,z){
+ return a+Math.round(Math.min(end-start,Math.max(0,page-start))*(z-a)/Math.max(1,end-start))
+}
+async function readPreferred(w,e,force=false,relative=null){
+ if(changing)return;
+ const prev=volume;
+ changing=true;
+ if(!prev){conceal();draw()}
+ const rev=detailNonce,valid=()=>rev===detailNonce&&volume===prev;
+ try{
+  if(prev)await saveRead();
+  if(!valid())return;
+  let v=null,owner=e.b,start=0;
+  if(readerVersion==='made'&&!w.demo&&w.books.some(b=>b.exports.length)){
+   try{
+    const {choices}=await api('direct-options',{...chapterRequest([e]),reading:true});
+    if(!valid())return;
+    const item=choices[0]?.[0];
+    if(item?.filename){
+     const b=w.books.find(x=>x.id===item.id);
+     await auth(b);if(!valid())return;
+     const r=await api(link('read/'+b.id,b.id),{output:item.filename});
+     const [first,last]=item.ranges[0]||[1,r.pages];
+     if(first>=1&&last<=r.pages&&last>=first){
+      const resume=r.stamp&&r.page>=first&&r.page<=last;
+      owner=b;v={...r,made:true,episodeIndex:e.index,base:first-1,pages:last-first+1,page:resume?r.page-first+1:1};
+      if(force)start=1;
+      else if(!resume)start=e.b.read>=e.start&&e.b.read<=e.end?mapPage(e.b.read,e.start,e.end,1,v.pages):1
+     }
+    }
+   }catch(err){if(!valid())return}
+  }
+  if(!valid())return;
+  if(!v){
+   const b=e.b;
+   if(!loc(b)?.online)throw Error('原稿和成品都不可用，请检查存储位置。');
+   await auth(b);if(!valid())return;
+   v=await api(link('read/'+b.id,b.id),{});
+   if(force||v.page<e.start||v.page>e.end)start=e.start
+  }
+  if(!valid())return;
+  if(relative!==null)start=v.made?1+Math.round(relative*(v.pages-1)):e.start+Math.round(relative*(e.end-e.start));
+  if(prev)await saveRead(true);
+  if(valid())startReading(v,owner,w,start)
+ }catch(err){if(valid())notify(err.message)}
+ finally{changing=false}
 }
 async function openEpisode(index){
  if(!volume||changing)return;
  const ep=episodes()[index];if(!ep)return;
  toolbar(false);
- if(!ep.b||ep.variants.some(b=>b.id===sourceBook?.id)){paint(ep.start);return}
- const b=ep.b;
- if(!loc(b)?.online)return notify('该话存储位置离线。');
- changing=true;const prev=volume,rev=detailNonce;
- try{
-  await auth(b);
-  const v=await api(link('read/'+b.id,b.id),{});
-  if(volume!==prev||rev!==detailNonce)return;
-  await saveRead(true);
-  if(volume!==prev||rev!==detailNonce)return;
-  startReading(v,b,story,ep.start)
- }finally{changing=false}
+ if(!ep.b){paint(ep.start);return}
+ if(volume.made&&index===volume.episodeIndex){paint(1);return}
+ if(!volume.made&&ep.variants.some(b=>b.id===sourceBook?.id)&&
+   (readerVersion==='original'||!story.books.some(b=>b.exports.length))){paint(ep.start);return}
+ await readPreferred(story,ep,true)
 }
+$('readerVersion').onchange=async()=>{
+ if(!volume||!story||changing)return;
+ const el=$('readerVersion'),version=el.value,prev=volume,w=story,ep=episodes()[activeChapter];
+ const rel=prev.made?(at-1)/Math.max(1,prev.pages-1):(at-ep.start)/Math.max(1,ep.end-ep.start);
+ el.disabled=true;
+ try{
+  await api('reader-version',{version});readerVersion=version;
+  if(volume===prev)await readPreferred(w,ep,false,Math.min(1,Math.max(0,rel)))
+ }catch(err){el.value=readerVersion;notify(err.message)}
+ finally{el.disabled=false}
+};
+
 function jumpChapter(step){openEpisode(activeChapter+step)}
 window.readLocal=async path=>{
  if(uploading||document.querySelector('dialog[open]:not(#reader)'))return notify('请先关闭当前对话框。');
@@ -88,7 +145,10 @@ window.readLocal=async path=>{
 $('direct').onclick=()=>native('direct');
 function startReading(v,b=null,w=null,start=0){
  const swap=rd.open;
- volume=v;story=w;sourceBook=b;
+ srRun++;volume=v;story=w;sourceBook=b;
+ $('versionLine').hidden=!w||!!w.demo;
+ $('readerVersion').value=readerVersion;
+ $('editionNote').textContent=!w||w.demo?'':v.made?'当前阅读已制作的 EPUB':readerVersion==='made'?'本章没有可用成品，正在阅读原稿':'当前阅读原稿';
  if(!swap){
   liveMethod='off';$('srState').textContent='';
   prefs=defaults();
@@ -153,7 +213,7 @@ function buildStrip(){
   const box=node('div','sheet');box.dataset.n=n;box.style.aspectRatio='5 / 7';frag.append(box);sheetObserver.observe(box)
  }
  const end=node('div','finish'),back=node('button','',workId?'返回作品详情':'返回书架');back.onclick=()=>rd.close();end.append(back);
- const list=episodes(),next=list.findIndex(e=>e.variants?.some(x=>x.id===sourceBook?.id)&&e.end===volume.pages)+1;
+ const list=episodes(),next=volume.made?volume.episodeIndex+1:list.findIndex(e=>e.variants?.some(x=>x.id===sourceBook?.id)&&e.end===volume.pages)+1;
  if(story&&next&&next<list.length){
   let btn=node('button','','下一话　'+list[next].label+'　›');btn.onclick=()=>openEpisode(next);end.append(btn)
  }
@@ -190,13 +250,13 @@ function loadPage(im,n){
   if(!im.isConnected)return;
   const btn=node('button','retry','第 '+n+' 页加载失败 · 重试');btn.onclick=()=>{const other=node('img');btn.replaceWith(other);loadPage(other,n)};im.replaceWith(btn)
  };
- im.src=url(n)
+ im.src=url(n)+(liveMethod==='off'?'?stored=1':'')
 }
 // Only the actively displayed region gets GPU work. Keep original pages visible until decoding succeeds.
 let runningSR=false,srTimer;
-function queueSR(){clearTimeout(srTimer);if(liveMethod!=='off')srTimer=setTimeout(enhanceVisible,100)}
+function queueSR(){clearTimeout(srTimer);if(srLabels[liveMethod])srTimer=setTimeout(enhanceVisible,100)}
 async function enhanceVisible(){
- if(runningSR||!volume||liveMethod==='off')return;
+ if(runningSR||!volume||!srLabels[liveMethod])return;
  const list=scrolling()?[...visible].map(x=>x.querySelector('img')).filter(Boolean):[...papers.querySelectorAll('img')];
  const candidates=list.filter(im=>im.isConnected&&im.naturalWidth&&im.dataset.attempt!==liveMethod&&im.dataset.sr!==liveMethod)
    .filter(im=>{const r=im.getBoundingClientRect();return r.bottom>0&&r.top<pan.clientHeight+300})
@@ -204,9 +264,9 @@ async function enhanceVisible(){
  if(!candidates.length)return;
  const im=candidates[0],method=liveMethod,job=srRun,n=im.dataset.page;
  runningSR=true;im.dataset.attempt=method;
- $('srState').textContent='第 '+n+' 页处理中…';
+ $('srState').textContent='第 '+n+' 页 · 去网纹、保线与超分中…';
  try{
-  const response=await fetch('enhance/'+volume.id+'/'+n+'/'+method);
+  const response=await fetch('enhance/'+volume.id+'/'+physicalPage(n)+'/'+method);
   if(job!==srRun||!im.isConnected)return;
   if(response.status===204){$('srState').textContent='此页尺寸较大，保留原图';return}
   if(!response.ok)throw Error();
@@ -215,7 +275,7 @@ async function enhanceVisible(){
    const img=new Image();img.src=uri;await img.decode();
    if(job!==srRun||!im.isConnected)return;
    img.dataset.page=n;img.dataset.sr=method;img.alt=im.alt;img.style.cssText=im.style.cssText;
-   im.replaceWith(img);$('srState').textContent='第 '+n+' 页 · 已增强至 '+img.naturalWidth+' × '+img.naturalHeight
+   im.replaceWith(img);$('srState').textContent='第 '+n+' 页 · '+({hit:'复用已保存超分',memory:'仅本次使用，保存失败',saved:'已超分并保存'}[response.headers.get('X-Ink-Cache')]||'已增强')+' · '+img.naturalWidth+' × '+img.naturalHeight
   }finally{URL.revokeObjectURL(uri)}
  }catch{if(job===srRun)$('srState').textContent='超分不可用，已保留原图'}
  finally{runningSR=false;queueSR()}
@@ -232,7 +292,7 @@ function applySettings(){
  rd.dataset.paper=prefs.paper;$('slider').dir=!scrolling()&&rtl()?'rtl':'ltr';
  $('layout').parentElement.hidden=scrolling()||vertical();
  $('direction').options[0].textContent='自动 · '+methodNames[volume.detected||'ltr'];
- $('readKind').textContent=volume.kind+'  ·  '+methodNames[method()];
+ $('readKind').textContent=(volume.made?'成品 EPUB':story?'原稿 '+volume.kind:volume.kind)+'  ·  '+methodNames[method()];
  $('styleNote').textContent=(story?'这部作品':'这本书')+'会记住阅读方式和布局';
  $('track').classList.toggle('reverseTrack',rtl());
  $('prevLeaf').textContent=vertical()?'↑':rtl()?'›':'‹';
@@ -268,7 +328,7 @@ $('doneChapters').onclick=$('donePrefs').onclick=$('donePages').onclick=closePop
 $('mini').onclick=()=>toolbar(true);$('hideBar').onclick=()=>toolbar(false);$('meter').onclick=()=>$('choosePage').click();
 $('lastChapter').onclick=()=>jumpChapter(-1);$('nextCTA').onclick=$('nextChapter').onclick=()=>jumpChapter(1);
 $('enhancement').onchange=()=>{
- liveMethod=$('enhancement').value;srRun++;$('srState').textContent=liveMethod==='off'?'':'准备增强…';
+ liveMethod=$('enhancement').value;srRun++;$('srState').textContent=srLabels[liveMethod]?'准备增强…':'';
  resetSurface();paint(at,offset)
 };
 for(const id of ['magnify','light','direction','layout','fit','paper']){
@@ -308,7 +368,7 @@ rd.onclose=async()=>{
  conceal();draw();await done;await refresh()
 };
 document.addEventListener('keydown',e=>{
- if(!rd.open||!volume||['INPUT','SELECT'].includes(e.target.tagName)||e.metaKey||e.altKey||e.ctrlKey)return;
+ if($('srBox').open||!rd.open||!volume||['INPUT','SELECT'].includes(e.target.tagName)||e.metaKey||e.altKey||e.ctrlKey)return;
  const upDown=step=>{
   if(scrolling()||pan.scrollHeight>pan.clientHeight+1)pan.scrollBy({top:step*pan.clientHeight*.78,behavior:'smooth'});
   else movePage(step)
@@ -335,3 +395,116 @@ pan.addEventListener('wheel',e=>{
  wheelSum+=delta*(e.deltaMode?32:1);
  if(Math.abs(wheelSum)>=35){wheelDone=true;movePage(Math.sign(wheelSum))}
 },{passive:false});
+
+// Use the same preflight for a selection on the shelf and a page range in the reader.
+let srStopping=null,srDialog=null,srCheck=0,srTask=null,srTimerId,startingSR=false;
+const srLabels={anime:'Anime4K',fast:'OpenComic 快速',balanced:'OpenComic 均衡'};
+async function prepareSR(w,list){
+ if(srTask?.active)return showSRTask();
+ if(!list.length)return;
+ const request={...chapterRequest(list),tokens:{}},stamp=rev;
+ const job={request,heading:w.name,scope:list.length+' 章 · 原稿',reader:false};
+ beginSR(job);
+ try{
+  for(const b of new Set(list.map(e=>e.b))){
+   if(srDialog!==job||stamp!==rev)return;
+   if(b.private){await auth(b);request.tokens[b.id]=tokens[b.id]}
+  }
+  if(srDialog!==job||stamp!==rev)return;
+  job.ready=true;await planSR()
+ }catch(e){if(srDialog===job)$('srSummary').textContent=e.message}
+}
+function beginSR(job){
+ srDialog=job;
+ $('srSpace').textContent='';$('srTitle').textContent=job.heading;
+ $('srTarget').textContent=job.scope;
+ $('srModel').value=srLabels[liveMethod]?liveMethod:'anime';
+ $('srModel').disabled=!job.ready;
+ $('srSummary').textContent='正在检查页面和本机空间…';
+ $('srSave').disabled=true;$('srSave').textContent='开始超分';
+ $('srDescription').textContent=job.output?'仅用于这份成品的阅读。重新制作会从原稿取图。':'阅读原稿、预览和制作黑版或透亮版时自动复用。';
+ modal('srBox')
+}
+async function planSR(){
+ const job=srDialog;if(!job?.ready||startingSR)return;
+ const seq=++srCheck,method=$('srModel').value;
+ $('srModel').disabled=false;$('srSave').disabled=true;job.approved=null;
+ $('srSummary').textContent='正在检查已保存页面…';
+ try{
+  const d={...job.request,method},p=await api('sr-plan',d);
+  if(srDialog!==job||seq!==srCheck)return;
+  job.approved={...d,proof:p.proof};
+  const more=p.total-p.hits;
+  $('srSummary').textContent='共 '+p.total+' 页 · 已保存 '+p.hits+' 页 · 还需处理 '+more+' 页';
+  $('srSpace').textContent='本机可用 '+size(p.free)+' · 剩余空间低于 2 GB 时停止';
+  $('srSave').textContent=more?'开始超分（'+more+' 页）':'使用已保存版本';
+  $('srSave').disabled=false
+ }catch(e){if(srDialog===job&&seq===srCheck)$('srSummary').textContent=e.message}
+}
+$('srModel').onchange=planSR;
+$('srBox').onclose=()=>{srDialog=null;srCheck++;for(const id of ['srTitle','srTarget','srSummary','srSpace'])$(id).textContent=''};
+$('srBox').oncancel=e=>{if(startingSR)e.preventDefault()};
+$('srSave').onclick=async()=>{
+ const job=srDialog;if(!job?.approved||startingSR)return;
+ startingSR=true;
+ const controls=$('srBox').querySelectorAll('button,select');controls.forEach(b=>b.disabled=true);
+ try{
+  const state=await api('sr-start',job.approved);
+  if(srDialog===job)$('srBox').close();
+  showSRTask(state);pollSR()
+ }catch(e){if(srDialog===job)$('srSummary').textContent=e.message}
+ finally{startingSR=false;controls.forEach(b=>b.disabled=false)}
+};
+$('srPicked').onclick=()=>{const w=activeWork();if(w)prepareSR(w,selectedChapters(w))};
+$('srReader').onclick=()=>{
+ if(!volume||srDialog)return;
+ if(srTask?.active)return showSRTask();
+ const ep=episodes()[activeChapter];
+ const first=volume.made?physicalPage(1):ep?.start||1,last=volume.made?physicalPage(volume.pages):ep?.end||volume.pages;
+ beginSR({ready:true,reader:true,output:!!volume.output||!!volume.made,request:{session:volume.id,first,last},heading:story?.name||volume.title,
+ scope:(ep?ep.label+' · ':'')+(volume.made||volume.output?'成品':'原稿')+' · P'+first+'–'+last});
+ planSR()
+};
+function showSRTask(state=srTask){
+ if(!state?.job)return;
+ srTask=state;
+ const {active,done,total,hits,large,failed,reason,stopped}=state;
+ let message=active?'提前超分中':reason||failed||large?'超分部分完成':stopped?'已停止超分':'超分已完成';
+ message+=' · '+srLabels[state.method]+' · '+done+'/'+total+' 页';
+ if(hits)message+=' · 复用 '+hits+' 页';
+ if(large)message+=' · 超大页跳过 '+large;
+ if(failed)message+=' · 失败 '+failed;
+ if(reason)message+=' · '+reason;
+ if(!active&&done<total)message+=' · 重新选择相同范围即可续做';
+ for(const id of ['srBar','srReadBar']){
+  const box=$(id);box.hidden=false;
+  box.querySelector('span').textContent=message;
+  const meter=box.querySelector('progress');meter.max=total;meter.value=done;
+  const btn=box.querySelector('button');
+  btn.textContent=active?(srStopping===state.job?'正在停止…':'停止'):'收起';btn.disabled=active&&srStopping===state.job;
+  btn.onclick=async()=>{
+   if(!active){$('srBar').hidden=$('srReadBar').hidden=true;return}
+   srStopping=state.job;btn.disabled=true;btn.textContent='正在停止…';try{await api('sr-stop',{job:state.job})}catch(e){srStopping=null;notify(e.message)}
+  }
+ }
+ $('srReader').disabled=active;
+ $('srPicked').disabled=active||!activeWork()||!selectedChapters(activeWork()).length;
+ if(!active&&volume&&liveMethod==='off'&&!changing){resetSurface();paint(at,offset)}
+}
+async function pollSR(){
+ clearTimeout(srTimerId);
+ try{
+  const state=await api('sr-progress');
+  if(state.job===srTask?.job)showSRTask(state)
+ }catch{}
+ if(srTask?.active)srTimerId=setTimeout(pollSR,1300)
+}
+$('srClear').onclick=async()=>{
+ if(!confirm('清理这台 Mac 上所有书架和本地文件的超分缓存？原稿、成品和阅读进度会保留。'))return;
+ await api('sr-clear',{});$('srBar').hidden=$('srReadBar').hidden=true;await locations()
+};
+
+// WebKit may reload the shelf while the local processor is still running.
+window.addEventListener('DOMContentLoaded',async()=>{
+ try{const state=await api('sr-progress');if(state.active&&!srTask){showSRTask(state);pollSR()}}catch{}
+});

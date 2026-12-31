@@ -67,9 +67,8 @@ def suppress_screen(a):
     y+=edge*(.24+.76*middle)*(f-y)
     return np.clip(np.rint(y),0,255).astype(np.uint8)
 
-def stages(a,style,w,h,log):
-    import anime4k,refine
-    filtered=run(a,'fast' if style=='periodic' else 'balanced',log,keep=style=='natural')
+def prepare_scan(a,style,log,model_name=None):
+    filtered=run(a,model_name or ('fast' if style=='periodic' else 'balanced'),log,keep=style=='natural')
     if style=='periodic':
         import periodic
         stats={}
@@ -78,6 +77,11 @@ def stages(a,style,w,h,log):
         log(f"V4 Fast · 检出 {stats['regions']} 个交叉网纹窗口 · 已保护褶线")
     if style=='lines':filtered=line_tone(a,filtered)
     if style=='strong':filtered=suppress_screen(filtered)
+    return filtered
+
+def stages(a,style,w,h,log):
+    import anime4k,refine
+    filtered=prepare_scan(a,style,log)
     if filtered.size>3200000:
         s=(3200000/filtered.size)**.5
         filtered=cv.resize(filtered,None,fx=s,fy=s,interpolation=cv.INTER_AREA)
@@ -126,6 +130,9 @@ def line_tone(src,filtered):
 def line_variants(up,filtered):
     # Lift ink-adjacent dark greys on e-paper, keep solid ink black.
     soft=cv.addWeighted(up,.69,cv.resize(filtered,None,fx=2,fy=2,interpolation=cv.INTER_CUBIC),.31,0)
+    return line_tones(soft)
+
+def line_tones(soft):
     def tone(values):
         lut=np.interp(np.arange(256),[0,12,30,60,85,128,192,235,255],values)
         return cv.LUT(soft,np.rint(lut).astype('uint8'))

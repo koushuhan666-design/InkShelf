@@ -208,13 +208,14 @@ def groups(images,mode,pair,marks,edition,offset=0):
                 b=np.asarray(pending[1].convert('L'))
                 result=pair_result(a,b,mode,pair,num,marks,edition,report)
                 if result is not None:
+                    report['inputs']=(a,b)
                     through=pending[0];a,desc=result;note+=f'–{pending[0]} · '+desc
                     l,r=(pending[1],im) if mode=='rtl' else (im,pending[1])
                     im=Image.new('RGB',(l.width+r.width,max(l.height,r.height)),'white')
                     im.paste(l);im.paste(r,(l.width,0));pending=None
         yield num,through,im,a,note,report
 
-def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,style="classic",edition="B",images=None,marks=None,trial=None,reuse=None):
+def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,style="classic",edition="B",images=None,marks=None,trial=None,reuse=None,stored=None,first=1):
     marks=marks or {}
     pages=[]
     offset=trial['offset'] if trial is not None else 0
@@ -223,6 +224,25 @@ def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,
         if trial is not None:
             im.thumbnail((1800,3200))
             im.save(out/'before.jpg',quality=94)
+        reused=0
+        if stored is not None and clean and edition!='C' and style=='bright':
+            # Use the original scan for the pairing decision. Rebuild that pair at the enhanced resolution.
+            layers=[stored(first+j-1) for j in range(num,through+1)]
+            reused=sum(x is not None for x in layers)
+            if reused:
+                import v4
+                if through!=num:
+                    for j,layer in enumerate(layers):
+                        if layer is None:
+                            with render_lock:
+                                original=report['inputs'][j]
+                                layers[j]=v4.stages(original,'periodic',W,H,log)[1]
+                    ordered=layers[::-1] if mode=='rtl' else layers
+                    joined=join(*ordered,True,report=report)
+                    if joined is None:reused=0
+                    else:a=joined[0]
+                else:a=layers[0]
+                if reused:note+=f' · 复用超分 {reused} 页'
         pieces=arrange(a,through!=num,mode,layout,trim)
         if trial is not None:
             pieces=list(pieces)
@@ -243,10 +263,11 @@ def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,
             frame=page_canvas(piece,land,fill)
             i=len(pages)+1
             info=dict(src=num,note=note+(' · 横屏' if land else ' · 竖屏'),size=frame.shape[::-1])
+            if reused and (i==1 or pages[-1]['src']!=num):info['reused']=reused
             # Only complete, matching master JPEGs are reused. No source paths or titles in cache keys.
             cache_key=None
             if reuse is not None:
-                cache_key=(hashlib.sha256(piece.tobytes()).digest(),piece.shape,land,fill,quality,edition,style,clean)
+                cache_key=(hashlib.sha256(piece.tobytes()).digest(),piece.shape,land,fill,quality,edition,style,clean,reused)
                 cached=reuse.get(cache_key)
                 if cached is not None:
                     raw,params=cached
@@ -262,9 +283,13 @@ def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,
             elif clean and style in ('bright','periodic','lines','natural','strong'):
                 import v4
                 desc=('浓墨' if edition=='A' else '透亮高对比') if style=='bright' else 'V4 斜纹抑制' if style=='periodic' else 'V4 保线去纹' if style=='lines' else 'V4 自然保纹' if style=='natural' else 'V4 强去纹'
-                info['note']+=' · '+desc+' · Anime4K ×2'
-                with render_lock:soft,normal,bold=v4.stages(piece,'periodic' if style=='bright' else style,w,h,log)
-                chosen=bold if edition=='A' else normal
+                if reused:
+                    info['note']+=' · '+desc
+                    chosen=v4.line_tones(piece)[2 if edition=='A' else 1]
+                else:
+                    info['note']+=' · '+desc+' · Anime4K ×2'
+                    with render_lock:soft,normal,bold=v4.stages(piece,'periodic' if style=='bright' else style,w,h,log)
+                    chosen=bold if edition=='A' else normal
                 output=page_canvas(chosen,land,fill)
                 if edition=='A':
                     from ink_tone import adaptive_ink
@@ -328,20 +353,22 @@ def publish(out,pages,key,title,rtl,with_pdf=False):
         for i,p in enumerate(pages,1):
             w,h=p['size'];src=out/p.get('asset',f'{key}{i}.jpg')
             if with_pdf:page=pdf.new_page(width=w*.24,height=h*.24);page.insert_image(page.rect,filename=str(src))
-            z.write(src,f'{i}.jpg')
-            cover=' properties="cover-image"' if i==1 and key=='X' else ''
-            if i==1 and key!='X':
+            ext=p['ext'] if key=='R' else 'jpg'
+            mime={'jpg':'jpeg','png':'png','gif':'gif'}[ext]
+            z.write(src,f'{i}.{ext}')
+            cover=' properties="cover-image"' if i==1 and key in ('X','R') else ''
+            if i==1 and key not in ('X','R'):
                 with Image.open(src) as im:
                     im.thumbnail((600,800));buf=io.BytesIO();im.save(buf,'JPEG',quality=88)
                 z.writestr('cover.jpg',buf.getvalue())
                 manifest+='<item id="cover" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>'
-            manifest+=f'<item id="i{i}" href="{i}.jpg" media-type="image/jpeg"{cover}/><item id="p{i}" href="{i}.xhtml" media-type="application/xhtml+xml"/>'
+            manifest+=f'<item id="i{i}" href="{i}.{ext}" media-type="image/{mime}"{cover}/><item id="p{i}" href="{i}.xhtml" media-type="application/xhtml+xml"/>'
             spine+=f'<itemref idref="p{i}" properties="rendition:page-spread-center"/>'
             caption=('封面' if i==1 else labels[i-2]) if key=='X' else str(i)
             if 'chapter' in p:caption=escape(p['chapter'])
             if 'chapter' in p or i==1 or not chapter_nav:nav+=f'<li><a href="{i}.xhtml">{caption}</a></li>'
             marker=f'<span style="position:absolute;left:562px;top:382px;width:140px;text-align:center;background:white;color:black;font:bold 26px/32px sans-serif">{i-1} / 3</span>' if key=='X' and len(pages)==4 and i>1 else ''
-            z.writestr(f'{i}.xhtml',f'''<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh"><head><title>{i}</title><meta name="viewport" content="width={w}, height={h}"/></head><body style="margin:0;padding:0"><div><img style="display:block" width="{w}" height="{h}" src="{i}.jpg" alt="第 {i} 页"/>{marker}</div></body></html>''')
+            z.writestr(f'{i}.xhtml',f'''<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh"><head><title>{i}</title><meta name="viewport" content="width={w}, height={h}"/></head><body style="margin:0;padding:0"><div><img style="display:block" width="{w}" height="{h}" src="{i}.{ext}" alt="第 {i} 页"/>{marker}</div></body></html>''')
         z.writestr('nav.xhtml',f'''<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="zh"><head><title>目录</title></head><body><nav epub:type="toc"><h1>{name}</h1><ol>{nav}</ol></nav></body></html>''')
         now=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         z.writestr('book.opf',f'''<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="zh"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">urn:uuid:{uuid.uuid4()}</dc:identifier><dc:title>{name}</dc:title><dc:language>zh</dc:language><dc:creator>InkShelf</dc:creator><meta property="dcterms:modified">{now}</meta><meta property="rendition:layout">pre-paginated</meta><meta property="rendition:orientation">auto</meta><meta property="rendition:spread">none</meta></metadata><manifest><item id="nav" properties="nav" href="nav.xhtml" media-type="application/xhtml+xml"/>{manifest}</manifest><spine page-progression-direction="{direction}">{spine}</spine></package>''')

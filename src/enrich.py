@@ -54,19 +54,24 @@ def parse(src):
                         if not nav and it.get('media-type')!='application/x-dtbncx+xml':continue
                         path=reader.relative(root,it.get('href'));tree=reader.xml(z,path)
                         if nav:
-                            element=next((n for n in tree.iterfind('.//{*}nav') if 'toc' in n.get('{http://www.idpf.org/2007/ops}type','')),tree)
+                            element=next((n for n in tree.iterfind('.//{*}nav') if 'toc' in n.get('{http://www.idpf.org/2007/ops}type','').split()),None)
+                            if element is None:continue
                             links=[(a.get('href'),''.join(a.itertext())) for a in element.findall('.//{*}a')]
                         else:links=[(a.find('{*}content').get('src'),a.findtext('{*}navLabel/{*}text')) for a in tree.findall('.//{*}navPoint') if a.find('{*}content') is not None]
+                        candidate=[]
                         for pathref,name in links:
                             pn=pageMap.get(reader.relative(path,pathref or ''))
-                            if pn and name:toc.append((pn,name))
-                        if toc:break
+                            if pn and name:candidate.append((pn,name))
+                        if clean(candidate,count):toc=candidate;break
             else:
                 last=''
                 for j,f in enumerate(files,1):
                     group=os.path.dirname(f)
                     if group!=last and group:toc.append((j,os.path.basename(group)))
                     last=group
+                # A numeric folder with multiple images is a chapter, unlike a numeric page link.
+                if len(toc)>1 and all(re.fullmatch(r'\d+',name) for _,name in toc) and any(q-p>1 for (p,_),(q,_) in zip(toc,toc[1:]+[(count+1,'')])):
+                    toc=[(p,'第 '+name+' 话') for p,name in toc]
                 cm=next((f for f in z.namelist() if f.lower().endswith('comicinfo.xml')),None)
                 if cm:
                     tree=reader.xml(z,cm)
@@ -76,30 +81,55 @@ def parse(src):
     except Exception:pass
     return dict(series=text(series,80),author=text(author,100),summary=text(summary),number=text(number,14),toc=clean(toc,999999))
 def clean(toc,count):
+    import unicodedata
     unique={p:text(n,100) for p,n in reversed(toc) if n and 0<p<=count}
-    if len(unique)<2 or all(re.fullmatch(r'(?:封面|第?\s*\d+\s*[页P]?)',x) for x in unique.values()):return []
+    if len(unique)<2:return []
+    page_re=re.compile(r'(?:(?:第\s*)?\d+\s*(?:页|頁|ページ|p|/\s*\d+)?|(?:pages?|p|pg|img|image|页|頁|ページ)[. _-]*\d+)(?:\.(?:jpe?g|png|x?html?))?',re.I)
+    labels={p:unicodedata.normalize('NFKC',n).strip() for p,n in unique.items()}
+    page_ids={p for p,n in labels.items() if page_re.fullmatch(n)}
+    covers={p for p,n in labels.items() if n.lower() in ('封面','封底','cover','表紙','裏表紙','back cover','版权页','版權頁')}
+    # Page navigation may include a cover and a final publisher marker.
+    if page_ids:
+        real={p:n for p,n in unique.items() if p not in page_ids|covers}
+        if len(real)<2:return []
+        unique=real
     if min(unique)>1:unique[1]='封面'
     return [dict(page=p,title=unique[p]) for p in sorted(unique)]
 
+def chapters(info,count):
+    # Also normalize catalogues cached by earlier versions without touching library files.
+    return clean([(v['page'],v['title']) for v in info.get('toc',[])],count)
+
 gpu=threading.Lock()
 @lru_cache(maxsize=6)
-def upscale(src,stamp,n,method):
+def upscale(src,stamp,n,method,scratch=None):
     im=reader.render(src,n)
-    if im.width*im.height>4500000 or max(im.size)>6500:return None
-    if method=='anime':
-        import anime4k
-        a=cv.cvtColor(np.array(im),cv.COLOR_RGB2YCrCb)
-        y=anime4k.run(a[:,:,0].copy())
+    if im.width*im.height>12000000 or max(im.size)>11000:return None
+    if im.width*im.height>4500000 or max(im.size)>6500:
+        factor=min((4500000/(im.width*im.height))**.5,6500/max(im.size))
+        im=im.resize((max(1,round(im.width*factor)),max(1,round(im.height*factor))),Image.Resampling.LANCZOS)
+    import v4,engine,anime4k
+    a=cv.cvtColor(np.asarray(im.convert('RGB')),cv.COLOR_RGB2YCrCb)
+    with engine.render_lock,tempfile.TemporaryDirectory(prefix='ink-reader-',dir=scratch) as tmp:
+        path=Path(tmp)
+        previous=getattr(v4.policy,'directory',None)
+        try:
+            v4.policy.directory=path
+            clean=v4.prepare_scan(a[:,:,0].copy(),'periodic',lambda _:None,'balanced' if method=='balanced' else 'fast')
+        finally:v4.policy.directory=previous
+        if method=='anime':
+            y=anime4k.run(clean)
+        else:
+            tools=ROOT/'opencomic'
+            if not cv.imwrite(str(path/'in.png'),cv.cvtColor(clean,cv.COLOR_GRAY2BGR)):raise IOError()
+            subprocess.run([str(tools/'upscayl'),'-m',str(tools/'models/upscale/models'),'-n','opencomic-ai-upscale-2x-'+method+'-v3','-z','2','-s','2','-A','16','-t','512','-p','-i',str(path/'in.png'),'-o',str(path/'out.png')],check=True,capture_output=True,timeout=60)
+            y=cv.imread(str(path/'out.png'),cv.IMREAD_GRAYSCALE)
+        # Mix a little of the cleaned input back in to limit ringing. Keep page colour.
+        y=cv.addWeighted(y,.69,cv.resize(clean,None,fx=2,fy=2,interpolation=cv.INTER_CUBIC),.31,0)
         chroma=cv.resize(a[:,:,1:],(im.width*2,im.height*2),interpolation=cv.INTER_CUBIC)
         output=cv.cvtColor(cv.merge([y,chroma]),cv.COLOR_YCrCb2BGR)
-    else:
-        tools=ROOT/'opencomic'
-        with tempfile.TemporaryDirectory(prefix='ink-reader-') as tmp:
-            path=Path(tmp);im.save(path/'in.png')
-            subprocess.run([str(tools/'upscayl'),'-m',str(tools/'models/upscale/models'),'-n','opencomic-ai-upscale-2x-'+method+'-v3','-z','2','-s','2','-A','16','-t','512','-p','-i',str(path/'in.png'),'-o',str(path/'out.png')],check=True,capture_output=True,timeout=60)
-            output=cv.imread(str(path/'out.png'))
     if output.shape[:2]!=(im.height*2,im.width*2):raise ValueError('尺寸异常')
-    return cv.imencode('.jpg',output,[cv.IMWRITE_JPEG_QUALITY,95])[1].tobytes()
+    return cv.imencode('.png',output,[cv.IMWRITE_PNG_COMPRESSION,2])[1].tobytes()
 
 def page_manifest(src):
     """Index every image in reading order, independent of the container and filenames."""
@@ -156,7 +186,7 @@ def reading_style(src,title):
 def catalogue(query,private=False):
     import requests
     r=requests.post('https://api.bgm.tv/v0/search/subjects',params={'limit':16},
-        headers={'User-Agent':'InkShelf/2.1 (local manga catalogue)'},
+        headers={'User-Agent':'InkShelf/2.1.11 (local manga catalogue)'},
         json={'keyword':query,'filter':{'type':[1],**({} if private else {'nsfw':False})}},
         timeout=(4,10),allow_redirects=False)
     r.raise_for_status()

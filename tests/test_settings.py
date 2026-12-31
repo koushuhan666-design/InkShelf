@@ -11,14 +11,14 @@ class Page(HTMLParser):
         if 'id' in attr:
             assert attr['id'] not in self.ids
             self.ids.add(attr['id'])
-        if attr.get('id')=='autoArchive':
+        if attr.get('id') in {'autoArchive','directArchive','autoSfw','autoNsfw','aiSfw','aiNsfw','useVision','importOnline','importAI'}:
             assert 'checked' not in attr
 page=Page()
 html=call('').decode()
 page.feed(html)
 assert '秘密书架' in html and '普通书架' in html
 assert 'NSFW' not in html and 'SFW' not in html
-assert {'mailSetup','mailBox','autoArchive','setupForSend','mailSave','appPreferences','preferences','preferenceBox','viewLibraryKey','openMail','openStorage','mailGuide','mailProvider','guideProvider','guideSteps','guideNote','smtpHost','smtpPort','smtpSecurity'} <= page.ids
+assert {'mailSetup','mailBox','autoArchive','directArchive','autoSfw','autoNsfw','aiSfw','aiNsfw','useVision','importOnline','importAI','setupForSend','mailSave','appPreferences','preferences','preferenceBox','viewLibraryKey','openMail','openStorage','mailGuide','mailProvider','guideProvider','guideSteps','guideNote','smtpHost','smtpPort','smtpSecurity'} <= page.ids
 assert t.kindle_mail.config.parent==t.HOME
 with patch.object(t.kindle_mail,'vault') as ring, patch.object(t.kindle_mail,'connect') as smtp:
     assert not call('mail-settings')['sender']
