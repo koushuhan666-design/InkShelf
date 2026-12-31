@@ -35,7 +35,7 @@ function setMode(m){
  $('grid').replaceChildren();$('toast').hidden=true;books=[];mode=m;$('search').value='';files=[];
  $('sfw').classList.toggle('active',m==='sfw');$('nsfw').classList.toggle('active',m==='nsfw');
  for(let i of ['sfw','nsfw'])$(i).setAttribute('aria-pressed',String(i===m));
- $('title').textContent=m==='sfw'?'我的书架':'秘密暑假';$('number').textContent='';$('hint').textContent='';
+ $('title').textContent=m==='sfw'?'我的书架':'秘密书架';$('number').textContent='';$('hint').textContent='';
  $('alert').hidden=true;refresh();
 }
 for(const m of ['sfw','nsfw'])$(m).onclick=()=>setMode(m);
@@ -130,9 +130,9 @@ $('submit').onclick=async()=>{
   if(r.ids.length){files=[];$('files').value='';$('importBox').close();$('search').value='';await refresh();draw()}
   const report='已导入 '+r.ids.length+' 个文件'+(r.paired?'，其中 '+r.paired+' 个已归入同一话的不同版本':'');
   if(requestRev!==rev)return;
-  if(target==='nsfw'&&mode!=='nsfw')return notify(report+' · 秘密暑假，未导入 '+r.failed.length+' 个文件');
+  if(target==='nsfw'&&mode!=='nsfw')return notify(report+' · 秘密书架，未导入 '+r.failed.length+' 个文件');
   if(r.failed.length||r.notices?.length){$('reason').textContent=report+'。\n'+r.failed.concat(r.notices||[]).join('\n');modal('report')}
-  else notify(report+' · '+(target==='nsfw'?'秘密暑假':'普通书架'))
+  else notify(report+' · '+(target==='nsfw'?'秘密书架':'普通书架'))
  }finally{uploading=false;$('submit').textContent='确认导入';controls.forEach(e=>e.disabled=false);showDest()}
 };
 function editBook(b){
@@ -143,7 +143,7 @@ function editBook(b){
 $('save').onclick=async()=>{
  if(!$('pdfEdit').hidden&&!$('editPart').reportValidity())return;
  await api('edit/'+editing.id,{volume:$('editVolume').value,part:$('editPart').value,title:$('editName').value,series:$('editSeries').value,mode:$('editMode').value});
- $('editBox').close();await refresh();notify('已保存至 '+($('editMode').value==='nsfw'?'秘密暑假':'普通书架'))
+ $('editBox').close();await refresh();notify('已保存至 '+($('editMode').value==='nsfw'?'秘密书架':'普通书架'))
 };
 $('forget').onclick=async()=>{
  if(!confirm('移出书架会保留磁盘文件，但加密文件和相关合订本可能无法再次打开。请先保留原件和书库备份。确认移出？'))return;

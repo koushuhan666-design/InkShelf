@@ -4,7 +4,7 @@
 <svg class="logo" viewBox="0 0 36 36"><rect width="36" height="36" rx="9" fill="#184f43"/><path d="M9 9v18m5-18v18m5-18v18m4-17 4 16" stroke="#fffced" stroke-width="2"/></svg>
 <strong>InkShelf</strong><span class="name">墨架</span>
 <button id="disk" class="spacer plain"><i data-icon="drive"></i>存储位置</button>
-<div class="toggle" id="privacy"><button id="sfw" class="active"><i data-icon="shield"></i>普通书架</button><button id="nsfw"><i data-icon="eyeoff"></i>秘密暑假</button></div>
+<div class="toggle" id="privacy"><button id="sfw" class="active"><i data-icon="shield"></i>普通书架</button><button id="nsfw"><i data-icon="eyeoff"></i>秘密书架</button></div>
 <div id="historyWrap">
 <button id="recentBtn" aria-label="最近阅读" title="最近阅读" aria-expanded="false" aria-controls="recentPanel"><i data-icon="history"></i></button>
 <section id="recentPanel" aria-label="最近阅读" hidden><h3>最近阅读</h3><div id="recentList"></div></section>
@@ -67,10 +67,10 @@
 <dialog id="locations">
 <div class="row"><h2>存储位置</h2><button id="mailSetup" class="text spacer">发送设置</button><button class="exit" aria-label="关闭">×</button></div>
 <p>新导入的原稿、封面和 EPUB 存到所选目录。旧书保留在原位置，目录离线时暂停读写。</p>
-<div id="roots"></div><p>「秘密暑假」中的原稿、封面和 EPUB 加密存放，密钥保存在这台 Mac 的钥匙串。发送后邮箱及 Kindle 会保留普通副本。</p>
+<div id="roots"></div><p>「秘密书架」中的原稿、封面和 EPUB 加密存放，密钥保存在这台 Mac 的钥匙串。发送后邮箱及 Kindle 会保留普通副本。</p>
 <button id="choose" class="outline"><i data-icon="folder"></i>用访达选择文件夹…</button>
 <p>支持本机、移动硬盘、已挂载的 NAS 和网盘同步文件夹。请确保目录可写，并将文件设为离线可用。选中后会创建「墨架书库」子目录。</p>
-<div id="pickConfirm" hidden><b id="path"></b><p>普通漫画可被共享盘用户读取。「秘密暑假」中的原稿、封面和成品加密保存，密钥仅保存在这台 Mac。</p>
+<div id="pickConfirm" hidden><b id="path"></b><p>普通漫画可被共享盘用户读取。「秘密书架」中的原稿、封面和成品加密保存，密钥仅保存在这台 Mac。</p>
 <div class="row"><button id="cancelPick">取消</button><button class="primary" id="confirmPick">确认使用此位置</button></div></div>
 <div class="row cache"><div><b id="cacheSize"></b><p>索引和临时缓存保存在本机。清理缓存会保留书籍与成品。</p></div><button id="clean" class="spacer">清理缓存</button></div>
 </dialog>
@@ -83,7 +83,7 @@
 <div id="pdfOptions" hidden><label>PDF 归类<select id="pdfMode"><option value="auto">自动识别作品、卷号和分段</option><option value="parts">同一本书的多个分段</option><option value="apart">每份 PDF 单独成书</option></select></label>
 <label id="pdfVolumeLabel" hidden>所属分册（选填）<input id="pdfVolume" placeholder="如 第1卷" maxlength="40"></label>
 <p id="pdfHint"></p><div id="pdfList"></div></div>
-<label>内容分类<select id="importMode"><option value="sfw">普通书架</option><option value="nsfw">秘密暑假 · 加密保存并模糊封面</option></select></label>
+<label>内容分类<select id="importMode"><option value="sfw">普通书架</option><option value="nsfw">秘密书架 · 加密保存并模糊封面</option></select></label>
 <p>按你的选择分类，不自动识别。批量导入使用同一分类。</p>
 <div class="where" id="importPath"></div>
 <div class="row bottom"><button id="importChange" class="text">更改存储位置</button><button id="submit" class="primary spacer">确认导入</button></div>
@@ -93,8 +93,8 @@
 <label>书名<input id="editName" maxlength="100"></label>
 <label>所属作品<input id="editSeries" list="workNames" maxlength="80" placeholder="留空时单独展示"></label>
 <div class="row" id="pdfEdit" hidden><label>所属分册<input id="editVolume" maxlength="40" placeholder="如 第1卷"></label><label>分段顺序<input type="number" id="editPart" min="1" max="9999" placeholder="不分段可留空"></label></div>
-<label>内容分类<select id="editMode"><option value="sfw">普通书架</option><option value="nsfw">秘密暑假 · 加密保存并模糊封面</option></select></label>
-<p>转入「秘密暑假」时会加密书库文件。切到「普通书架」后封面将直接显示。已加密的文件继续加密。</p>
+<label>内容分类<select id="editMode"><option value="sfw">普通书架</option><option value="nsfw">秘密书架 · 加密保存并模糊封面</option></select></label>
+<p>转入「秘密书架」时会加密书库文件。切到「普通书架」后封面将直接显示。已加密的文件继续加密。</p>
 <div class="row bottom"><button class="text danger" id="forget">移出书架</button><button class="primary spacer" id="save">保存</button></div>
 </dialog>
 <dialog id="details">

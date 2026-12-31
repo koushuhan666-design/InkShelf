@@ -127,7 +127,7 @@ function drawDetail(w){
  if(hoveredCover?.el.closest('#workArt'))clearCovers();
  $('workArt').replaceChildren(artFor(b,w.name,true));
  $('author').textContent=w.author?'作者　'+w.author:'作者信息未填写';
- $('facts').replaceChildren(...[w.countText,eps.reduce((n,e)=>n+e.end-e.start+1,0)+' 页',[...new Set(w.books.map(x=>x.format))].join(' / '),w.private?'秘密暑假':'普通书架'].map(t=>node('span','badge',t)));
+ $('facts').replaceChildren(...[w.countText,eps.reduce((n,e)=>n+e.end-e.start+1,0)+' 页',[...new Set(w.books.map(x=>x.format))].join(' / '),w.private?'秘密书架':'普通书架'].map(t=>node('span','badge',t)));
  $('summary').textContent=w.summary;$('summary').hidden=!w.summary;
  const ep=w.resume;
  $('resume').textContent=(w.stamp?'继续阅读':'开始阅读')+(N>1?'　'+'第 '+(ep.index+1)+' '+w.unit:'')+(w.stamp?' · P'+ep.b.read:'');
@@ -317,7 +317,7 @@ async function updateRecipient(plan){
   const r=await api('recipient');
   if(pendingCollection!==plan||!$('collectionBox').open)return;
   plan.recipient=r.address;
-  $('recipientInfo').textContent=r.address?(w.private?'秘密暑假 · 发送后邮箱和 Kindle 将保留可读副本。\n':'')+'收件地址　'+r.address+'\n通过 QQ 邮箱发送，超过 34 MB 时压缩或分册。':'请先在「发送设置」填写邮箱，或返回选章仅制作 EPUB。';
+  $('recipientInfo').textContent=r.address?(w.private?'秘密书架 · 发送后邮箱和 Kindle 将保留可读副本。\n':'')+'收件地址　'+r.address+'\n通过 QQ 邮箱发送，超过 34 MB 时压缩或分册。':'请先在「发送设置」填写邮箱，或返回选章仅制作 EPUB。';
   $('submitCollection').disabled=!r.address
  }
 }
