@@ -1,6 +1,12 @@
 # 墨架 · Windows x64 预览版
 
-本版基于墨架社区版 2.1.16，面向 Windows 10 22H2 和 Windows 11 的 x64 电脑。安装程序已在 macOS 上交叉编译，尚未在 Windows 实机完成验收。请先试用样书，暂时保留原书库和备份。
+本版基于墨架社区版 2.1.16，面向 Windows 10 22H2 和 Windows 11 的 x64 电脑。安装程序在 macOS 上交叉编译，已通过 Windows 自动构建与自检。请先试用样书，暂时保留原书库和备份。
+
+## Windows 11 x64 基础实机验收通过
+
+2027 年 1 月 1 日，使用 GitHub 原始安装包在 Windows 11 x64（Build 26300）上完成安装、启动、导入、阅读、选章合并和成品回读。《山野之间》两话合成的 EPUB 共 8 页，包含导航目录，独立 EPUBCheck 校验通过。
+
+本次未覆盖 Windows 10、超过 200 MB 的文件压缩、长篇批量转换、GPU 超分、拼页接缝人工核对、跨平台迁移及实际 Kindle 邮件投递。详见[实机验收记录](../docs/windows-2.1.16.md)。
 
 ## 从 2.1.12 升级
 
@@ -65,4 +71,4 @@ cd "$env:LOCALAPPDATA\Programs\InkShelf\WindowsPreview"
 python windows/build.py
 ~~~
 
-Windows 版使用 Microsoft WebView2 SDK 1.0.3537.50、Python 3.14.11 嵌入式运行时、PyMuPDF 1.27.2.3、OpenComic 的 Windows x64 推理程序与 V4 去纹及 V3 超分模型。具体依赖见 wheels.json 和构建脚本。上游许可见 WebView2-LICENSE.txt、WebView2-NOTICE.txt、python/LICENSE.txt、app/packages 下各发行包的许可文件、app/opencomic 和 THIRD_PARTY.md。源码按 AGPL-3.0-only 提供。安装包以预览版提供，尚未完成 Windows 桌面实机验收。
+Windows 版使用 Microsoft WebView2 SDK 1.0.3537.50、Python 3.14.11 嵌入式运行时、PyMuPDF 1.27.2.3、OpenComic 的 Windows x64 推理程序与 V4 去纹及 V3 超分模型。具体依赖见 wheels.json 和构建脚本。上游许可见 WebView2-LICENSE.txt、WebView2-NOTICE.txt、python/LICENSE.txt、app/packages 下各发行包的许可文件、app/opencomic 和 THIRD_PARTY.md。源码按 AGPL-3.0-only 提供。安装包继续以未签名的预览版提供。

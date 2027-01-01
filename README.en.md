@@ -14,7 +14,9 @@ Read local PDF, ZIP, CBZ and EPUB files on Mac or Windows. Group volumes under o
 | Windows 10 22H2 or Windows 11 · x64 | **[Download EXE](../../releases/download/v2.1.16-windows.1/InkShelf-Setup-x64.exe)** | [Windows preview](../../releases/tag/v2.1.16-windows.1) |
 
 - **Mac** — Open the DMG and drag InkShelf to Applications. The package includes Python, Node and Java. It uses an ad hoc signature and has no Apple notarization.
-- **Windows** — Close InkShelf before upgrading. The installer runs a self-test. This unsigned preview has passed automated Windows checks and awaits interactive desktop testing. See [requirements and migration instructions](../../blob/v2.1.16-windows.1/windows/README.md).
+- **Windows** — Close InkShelf before upgrading. The installer runs a self-test. This preview is unsigned. See [requirements and migration instructions](../../blob/windows-preview/windows/README.md).
+
+**[Windows 11 x64 passed basic on-device testing](docs/windows-2.1.16.md)** on January 1, 2027. The test covered installation, imports, reading, combining chapters and EPUB output. The Windows build remains a preview pending further checks, including Windows 10, GPU upscaling and Kindle delivery.
 
 Back up your library before upgrading. Keep system security protections enabled.
 
@@ -60,4 +62,4 @@ Use only content you have permission to process. No comics are supplied for down
 
 ### Viewing the library key
 
-Open **设置** with the gear. Choose **查看密钥 → 验证并显示** and authenticate on your Mac or via Windows Hello on Windows 11. On Windows 10, use the [encrypted transfer package](../../blob/v2.1.16-windows.1/windows/README.md). The native sheet masks the key after 30 seconds or when the app loses focus. Stop screen sharing first. Never share the key. Keep the original keychain, library index and folders. Viewing a key alone does not create a restorable backup.
+Open **设置** with the gear. Choose **查看密钥 → 验证并显示** and authenticate on your Mac or via Windows Hello on Windows 11. On Windows 10, use the [encrypted transfer package](../../blob/windows-preview/windows/README.md). The native sheet masks the key after 30 seconds or when the app loses focus. Stop screen sharing first. Never share the key. Keep the original keychain, library index and folders. Viewing a key alone does not create a restorable backup.
