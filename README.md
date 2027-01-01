@@ -1,20 +1,22 @@
 # 墨架 · Kindle 漫画转换与发送
 
-![墨架 · Kindle 漫画转换与发送，普通书架中的四部内置样书](docs/images/InkShelf.png)
+![墨架 2.1.16 的深色书架，展示四部内置样书](https://github.com/user-attachments/assets/b9851c7d-0908-460e-89ea-43de2682d9e1)
 
 [English](README.en.md) · [使用手册](docs/guide.md) · [隐私与备份](PRIVACY.md) · [反馈问题](CONTRIBUTING.md)
 
-墨架（InkShelf）能把 PDF、ZIP 和 CBZ 漫画转换成带目录的 EPUB，按选中的章节发送到 Kindle。已有 EPUB 可以直接发送。只想在本地阅读，也可以导入书库、按卷整理、选择翻页方向或提前超分。
+墨架（InkShelf）是一款本地漫画阅读器。可以直接打开 PDF、ZIP、CBZ 和 EPUB，也可以把多卷漫画放到同一个封面下，勾选想看的章节，制作成带目录的 EPUB 发送到 Kindle。已有 EPUB 可以直接发送。
 
-**社区版 2.1.16 · macOS 15+ · Apple 芯片 · 简体中文界面 · AGPL-3.0-only**
+## 下载 2.1.16
 
-**[下载 Mac 安装包（DMG）](../../releases/download/v2.1.16-mac.1/InkShelf-Kindle-2.1.16-arm64.dmg)** · [校验和与版本说明](../../releases/tag/v2.1.16-mac.1) · [Windows x64 预览版](../../releases/tag/v2.1.16-windows.1)
+| 平台 | 安装包 | 版本说明与 SHA-256 |
+| --- | --- | --- |
+| macOS 15 及以上 · Apple 芯片 | **[下载 Mac 版（DMG）](../../releases/download/v2.1.16-mac.1/InkShelf-Kindle-2.1.16-arm64.dmg)** | [正式版](../../releases/tag/v2.1.16-mac.1) |
+| Windows 10 22H2 或 Windows 11 · x64 | **[下载 Windows 版（EXE）](../../releases/download/v2.1.16-windows.1/InkShelf-Setup-x64.exe)** | [预览版](../../releases/tag/v2.1.16-windows.1) |
 
-1. 打开下载的 DMG，把左边的墨架拖进右边的「应用程序」文件夹。
-2. 复制完成后推出磁盘映像，在「应用程序」中打开墨架。无需另装 Python、Node 或 Java。
-3. 点「显示样书」试读，或导入本地漫画。需要发送时，再到「设置」配置发件邮箱和 Kindle 收件地址。
+- **Mac**　打开 DMG，把墨架拖入「应用程序」，推出磁盘映像后启动。已内置 Python、Node 和 Java。
+- **Windows**　退出旧版后运行安装程序，按提示完成自检。需要 .NET Framework 4.8、WebView2 和 Visual C++ x64 运行库。[安装与书库迁移](../../blob/v2.1.16-windows.1/windows/README.md)
 
-> Mac 包仅使用本机临时签名，未经 Apple Developer ID 签名或公证。macOS 可能阻止首次打开。遇到拦截可以按照下方说明从源码构建。请保留系统安全设置。
+升级前请备份书库。Mac 包使用本机临时签名，未经 Apple 公证。Windows 包未签名，已通过 Windows 自动构建与自检，仍待桌面实机验收。遇到系统拦截请保留安全设置。
 
 <details>
 <summary>查看 Mac 拖拽安装示意图</summary>
@@ -23,11 +25,22 @@
 
 </details>
 
-## 使用墨架
+## 用样书试做一本 EPUB
 
-点书架上的「山野之间」打开目录。勾选两话后，点「制作 EPUB」即可合成一本。想先试读，直接点章节名即可。
+点书架底部的「显示样书」，打开《山野之间》。点章节名就能阅读，勾选两话后点「制作 EPUB」可合成一本。样书可以阅读和制作，发送到 Kindle 请使用自己的漫画。
 
-![样书《山野之间》的详情页，已选中两话，可以提前超分或制作 EPUB](docs/images/InkShelf-chapters.png)
+![浅色模式下的《山野之间》目录，两话均已选中](https://github.com/user-attachments/assets/0ee29349-760e-4343-8779-87eab285d1ef)
+
+<details>
+<summary>查看制作界面与拼页预览入口</summary>
+
+在「制作设置」中选择黑版、透亮版或原图版。勾选「人工核对」可逐页检查拼页顺序和接缝。只想离线阅读，可以先点「提前超分」，以后制作时会复用已处理的原稿页。
+
+![深色模式下的制作界面，可查看章节顺序并勾选人工核对](https://github.com/user-attachments/assets/72f28803-864c-44bf-8c69-d35b032746c8)
+
+</details>
+
+## 常用操作
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
@@ -77,12 +90,12 @@ open "build/墨架.app"
 
 ## 查看书库密钥
 
-点右上角的齿轮或按 `⌘ + ,` 打开「设置」。在「隐私与加密」中点「查看密钥」，再点「验证并显示」。通过 Mac 身份验证后可查看 30 秒。请勿在共享屏幕时查看，也不要将密钥写入反馈或日志。请同时阅读[备份说明](PRIVACY.md)。
+点右上角的齿轮打开「设置」。在「隐私与加密」中点「查看密钥」，再点「验证并显示」。Mac 和已配置 Windows Hello 的 Windows 11 可在身份验证后查看 30 秒。Windows 10 请使用[加密迁移包](../../blob/v2.1.16-windows.1/windows/README.md)备份。请勿在共享屏幕时查看，也不要将密钥写入反馈或日志。请同时阅读[备份说明](PRIVACY.md)。
 
 ## 使用前请留意
 
-- 「秘密书架」对导入的文件副本、封面与成品加密。悬停暂时看清封面，移开恢复模糊。能使用已解锁 Mac 账户的人也能打开应用。导入前的原件仍在原处。
-- 钥匙串密钥、书库索引、阅读进度和可选的邮件设置均由每位使用者在本机创建。**丢失密钥会导致书库无法恢复**。请先看[备份说明](PRIVACY.md)。
+- 「秘密书架」对导入的文件副本、封面与成品加密。悬停暂时看清封面，移开恢复模糊。能使用已解锁系统账户的人也能打开应用。导入前的原件仍在原处。
+- 书库密钥、书库索引、阅读进度和可选的邮件设置均由每位使用者在本机创建。**丢失密钥会导致书库无法恢复**。请先看[备份说明](PRIVACY.md)。
 - 默认不发送邮件、不自动查询线上资料、不开启实时超分。可单独启用 Bangumi 查询、本机视觉模型、邮件投递。邮件和 Kindle 会收到普通可读的 EPUB。
 - 自动拼页可能误判。可勾选「人工核对」，检测拼页并逐页预览成品和接缝。不勾选就自动制作。当前导出针对 1264 × 1680 的页面设计，设备转换后效果可能不同。
 - 仅使用自己有权阅读、处理和发送的文件。项目不提供漫画源、内容下载或 DRM 移除功能，与 Amazon、Kindle 或其他第三方服务无隶属关系。
