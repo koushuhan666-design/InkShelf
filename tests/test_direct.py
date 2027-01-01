@@ -24,7 +24,14 @@ def req(uri,name=''):
     d['entries']=next(c for c in choices if c[0]['filename']==name)
     return d
 def plan(uri,name=''):return call('direct-info',req(uri,name))
-def send(uri,p,expect=200):return call('direct-send',dict(req(uri,p['plans'][0]['filename']),approved=p),expect)
+def send(uri,p,expect=200):
+    payload=dict(req(uri,p['plans'][0]['filename']),approved=p)
+    result=call('direct-send',payload,expect)
+    if expect==200 and not result['ok']:
+        assert result['repeats'][0]['index']==0 and not result['repeats'][0]['partial']
+        assert smtp.call_count>0
+        assert call('direct-send',dict(payload,repeatProof=result['proof']))['ok']
+    return result
 def deliver(path,log,mail):
     assert path.is_relative_to(t.sessionpath) and path.read_bytes()==expected and mail==conf['recipient']
     return '发件服务器已接受邮件'
@@ -53,7 +60,7 @@ with patch.object(t.kindle_mail,'settings',return_value=conf),patch.object(t.kin
     smtp.assert_not_called()
     expected=raw
     for j in range(2):
-        send(uri,p)
+        assert send(uri,p)['ok']==(j==0)
         b=wait(i)
         assert b['status']=='已完成' and b['exports']=='[]'
     assert smtp.call_count==2
@@ -66,7 +73,9 @@ with patch.object(t.kindle_mail,'settings',return_value=conf),patch.object(t.kin
     assert wait(i)['status']=='已完成' and smtp.call_count==3
     if priv:out.file.unlink()
     out.write_bytes(expected[:-1]+b'x')
-    send(uri,details)
-    assert wait(i)['status']=='发送未完成' and smtp.call_count==3
+    # Same-size tampering now disables the export before a job is queued.
+    selected=dict(chapters=details['chapters'])
+    assert not any(e['filename'] for c in call('direct-options',selected)['choices'] for e in c)
+    assert wait(i)['status']=='已完成' and smtp.call_count==3
     assert not list(t.sessionpath.glob('ink-direct-*'))
 print('Legacy and new TOC cleanup, mixed labels, private access, identical direct delivery, repeat, existing export and modified file blocked')

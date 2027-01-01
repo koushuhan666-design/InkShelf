@@ -1,9 +1,21 @@
 """Local, authenticated cache of processed pages. No book names or images in the clear."""
-import hashlib, hmac, io, re, shutil, threading
+import os, uuid, hashlib, hmac, io, re, shutil, threading
 from pathlib import Path
 import vault
 
 METHODS=('anime','fast','balanced')
+TONES=('A','B','color')
+def display(data,tone):
+    # The encrypted 2x master remains neutral. Tone changes never invoke a model.
+    if not data or tone=='color':return data
+    if tone not in TONES:raise ValueError('超分画面无效')
+    import cv2 as cv,numpy as np,v4,engine
+    gray=cv.imdecode(np.frombuffer(data,np.uint8),cv.IMREAD_GRAYSCALE)
+    if gray is None:raise ValueError('超分页损坏')
+    page=v4.line_tones(gray)[2 if tone=='A' else 1]
+    result,_=engine.finish_tone(page,tone)
+    return cv.imencode('.png',result,[cv.IMWRITE_PNG_COMPRESSION,2])[1].tobytes()
+
 lock=threading.RLock()
 reserve=2_000_000_000
 root=None
@@ -63,6 +75,33 @@ class Store:
             a=self.asset(n,method)
             if a.is_file():a.file.unlink()  # replacement after a failed authenticated read
             a.put(io.BytesIO(data))
+    def tone(self,n,method):
+        # Older caches have no preference. Use the current default for those.
+        pref=vault.Asset(self.dir,f'{n}-{method}.tone')
+        if pref.is_file():
+            try:
+                value=pref.read_bytes().decode('ascii')
+                if value in TONES:return value
+            except Exception:pass
+    def remember(self,n,method,tone):
+        with lock:
+            if tone not in TONES or not self.valid() or not self.asset(n,method).is_file():raise OSError()
+            if self.tone(n,method)==tone:return
+            pref=vault.Asset(self.dir,f'{n}-{method}.tone')
+            tmp=self.dir/('.'+uuid.uuid4().hex+'.part')
+            try:
+                vault.seal(io.BytesIO(tone.encode('ascii')),tmp,pref.ctx)
+                os.replace(tmp,pref.file)
+            finally:tmp.unlink(missing_ok=True)
+    def for_reader(self,n,override,default):
+        with lock:
+            for method in self.available(n):
+                data=self.read(n,method)
+                if data:
+                    tone=override or self.tone(n,method) or default
+                    break
+            else:return None
+        return display(data,tone)
     def gray(self,n):
         import cv2 as cv,numpy as np
         try:

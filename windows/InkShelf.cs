@@ -126,7 +126,8 @@ internal sealed class InkShelf : Form {
                 case "reveal":
                     var p=req.value;
                     if(!string.IsNullOrEmpty(p)&&p.IndexOf('"')<0&&Path.IsPathRooted(p)&&
-                       p.EndsWith(".epub",StringComparison.OrdinalIgnoreCase)&&File.Exists(p))
+                       (p.EndsWith(".epub",StringComparison.OrdinalIgnoreCase)||
+                        Array.IndexOf(new[]{"original.pdf","original.cbz","original.zip"},Path.GetFileName(p))>=0)&&File.Exists(p))
                         Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),
                             "/select,\""+Path.GetFullPath(p)+"\""){UseShellExecute=false});
                     break;

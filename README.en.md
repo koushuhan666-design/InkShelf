@@ -2,7 +2,9 @@
 
 [简体中文](README.md) · [Usage](docs/guide.md) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md)
 
-**Community edition 2.1.12**
+**Community edition 2.1.16 · Windows x64 preview · AGPL-3.0-only**
+
+[Windows x64 · EXE](../../releases/download/v2.1.16-windows.1/InkShelf-Setup-x64.exe) · [SHA-256](../../releases/tag/v2.1.16-windows.1) · [macOS · DMG](../../releases/tag/v2.1.16-mac.1)
 
 A local manga library and EPUB maker for Apple silicon Macs. Open a CBZ, ZIP, PDF or EPUB directly, or group volumes under one cover. Pick individual chapters for an illustrated EPUB with a table of contents. The app interface is in Simplified Chinese.
 
@@ -22,7 +24,7 @@ Node 22 or later is required. Allow several GB of free space. The build installs
 
 ## First session
 
-1. Press **⌘O** to read in place. Choose **显示样书** for the generated samples or **导入漫画** to copy your own files into the library. **存储位置** selects a local folder, a mounted NAS or a synced folder for new imports.
+1. Choose **直接阅读** to read in place. Choose **显示样书** for the generated samples or **加入书架** to copy your own files into the library. **存储位置** selects a local folder, a mounted NAS or a synced folder for new imports.
 2. Open a cover and select a chapter. Click the middle of the page for controls. **阅读设置** offers left-to-right, right-to-left, vertical paging, scrolling and optional local 2× upscaling. Press **F** for full screen.
    By default the reader uses a matching finished edition when available and falls back to the original. Set reading, upscaling and export defaults in **设置 → 阅读、超分与制作**. **提前超分** processes selected pages for offline reading without exporting or mailing a file. Enhanced pages are cached locally in encrypted form. Clear them in **存储位置 → 清理超分**.
 3. Check individual chapters or **全选**, select **制作 EPUB**, and optionally check **人工核对** to review the rendered pages and seams before building. With review off, processing starts automatically. The default target is 1264 × 1680. Stretching a spread to fill a landscape screen may change its proportions.

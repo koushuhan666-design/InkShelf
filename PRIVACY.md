@@ -25,7 +25,7 @@
 ## 哪些操作会传输内容
 
 - 构建时从 PyPI、npm 和 GitHub 的上游项目获取依赖与模型。在应用中选择同步目录时，网盘客户端按自己的规则同步。
-- 两个书架均自动带入作品名或编号。点「联网查资料」、提交搜索或勾选导入后自动查询时，该文字会发给 Bangumi。自动检索可以分别设置，默认关闭。秘密书架加密无法隐藏已经提交的搜索词。
+- 两个书架均自动带入作品名或编号。点「编辑资料 → 联网查资料 → 联网搜索」或勾选导入后自动查询时，该文字会发给 Bangumi。自动检索可以分别设置，默认关闭。秘密书架加密无法隐藏已经提交的搜索词。
 - 检索偏好、服务地址、端口和模型标识保存在本机数据目录的 `vision.json`。导入时单独勾选 AI 会把第一页直接交给所选模型服务。同时勾选联网查询时，先查文字，没有中文候选或查询失败后才自动识图。手动查询默认只发文字，可在资料检索中单独启用识图备选。也可在联网结果不匹配时点选查验。请确认服务可信、不会转发图像。模型服务的缓存和日志由该服务管理。关闭开关或留空模型标识会跳过 AI。
 - 打开本地模型设置时，墨架会查询本机模型列表。使用局域网地址时，点「刷新列表」才会查询该地址的模型列表。此时不发送书页。默认本机端口还会通过已安装的 LM Studio 命令行工具读取模型列表和运行状态。识图时才按需启动服务、加载所选本机模型。
 - 本机回环服务可多次核对第一页。局域网 IP 使用未加密 HTTP，仅在可信网络上使用。第三方 API 通过 HTTPS 连接，密钥保存在钥匙串。切换服务或关闭识图不会删除已保存密钥。可在对应服务设置中勾选删除并保存，撤销密钥需前往服务商。
@@ -46,10 +46,14 @@
 
 先退出应用。保留原机钥匙串、本机数据目录和各书库完整副本，保留相对路径、`.inkshelf-id` 和 `.sealed`。备份自身也需要防止他人访问。请勿向公开仓库上传任何数据目录。仅有 `.ink` 文件、源码或安装包不足以恢复书库。支持单独运行离线迁移工具，无法在线找回密钥。更换电脑或重置系统前，请先在原环境验证备份计划。
 
-「移出书架」保留磁盘副本，可能同时失去通过界面打开加密副本的入口。卸载应用不会主动删除书库、钥匙串或外部服务中的记录。确认不再需要数据后再处理这些副本。
+「删除整部作品」会在本机加密索引中标记为已删除，可以恢复，磁盘文件仍会保留。单独「移出此文件」会移除该文件的索引条目，保留磁盘副本，可能同时失去通过界面打开加密副本的入口。卸载应用不会主动删除书库、钥匙串或外部服务中的记录。确认不再需要数据后再处理这些副本。
 
 ## English summary
 
 The library starts locally. No project account or analytics are required. The encrypted shelf protects stored copies. It cannot prevent access through an unlocked Mac, erase originals or revoke previous exports. Temporary processing files can be readable. Preserve the original login keychain, application data and all storage folders. Losing the key can permanently prevent recovery.
 
 Bangumi receives submitted text. Optional recognition sends the first page to the selected local, LAN or cloud service. The encrypted shelf asks for confirmation before each off-device image transfer. Enhanced pages persist in an encrypted local cache until cleared. Sending exposes a standard EPUB to the mail provider and Amazon. Collection automation and background retries are paused. Treat profiles, backups, addresses and diagnostic URLs as confidential.
+
+### 重复发送提醒
+
+墨架在本机加密索引中记录收件地址的摘要、文件标识、章节页码、提交时间和分册提交状态。「移出此文件」会清除该文件的提醒记录，「删除整部作品」会保留这些记录。检查时不会查询亚马逊账号或邮箱。

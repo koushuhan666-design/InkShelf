@@ -3,30 +3,31 @@
 <header><div class="row shell">
 <svg class="logo" viewBox="0 0 36 36"><rect width="36" height="36" rx="9" fill="#184f43"/><path d="M9 9v18m5-18v18m5-18v18m4-17 4 16" stroke="#fffced" stroke-width="2"/></svg>
 <strong>InkShelf</strong><span class="name">墨架</span>
-<button id="disk" class="spacer plain"><i data-icon="drive"></i>存储位置</button>
-<div class="toggle" id="privacy"><button id="sfw" class="active"><i data-icon="shield"></i>普通书架</button><button id="nsfw"><i data-icon="eyeoff"></i>秘密书架</button></div>
+<div class="toggle spacer" id="privacy"><button id="sfw" class="active"><i data-icon="shield"></i>普通书架</button><button id="nsfw"><i data-icon="eyeoff"></i>秘密书架</button></div>
+<button id="themeSwitch" aria-label="切换深色模式" aria-pressed="false"></button>
 <div id="historyWrap">
 <button id="recentBtn" aria-label="最近阅读" title="最近阅读" aria-expanded="false" aria-controls="recentPanel"><i data-icon="history"></i></button>
 <section id="recentPanel" aria-label="最近阅读" hidden><h3>最近阅读</h3><div id="recentList"></div></section>
 </div>
 <button id="appPreferences" aria-label="设置" title="设置 (⌘,)" aria-haspopup="dialog" aria-controls="preferenceBox"><i data-icon="gear"></i></button></div></header>
-<div id="workMenu" role="menu" aria-label="作品操作" hidden></div>
+<div id="workMenu" role="menu" aria-label="更多操作" hidden></div>
 <dialog id="memberBox" aria-labelledby="pickTitle">
 <div class="row"><h2 id="pickTitle">管理文件</h2><button class="exit spacer" aria-label="关闭">×</button></div>
 <label>书架文件<select id="pickMember"></select></label>
 <p id="memberNote"></p>
-<p id="pickWarning">移出后会删除这份文件的书架记录，磁盘文件仍保留。没有回收站，加密文件和相关合订本可能无法再打开。请先保留原件和书库备份。</p>
+
 <div class="row bottom"><button class="exit">取消</button><button id="confirmMember" class="primary spacer">编辑文件</button></div>
 </dialog>
 <div id="srBar" class="srProgress" hidden><span role="status"></span><button class="text">停止</button><progress value="0" max="1"></progress></div>
 <main id="home"  class="shell">
 <div class="heading row"><h1 id="title">我的书架</h1><span id="number"></span><button class="plain" id="order" title="切换排序"><i data-icon="sort"></i><span>最近导入</span></button>
 <div class="search spacer"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索作品、作者或章节" aria-label="搜索作品、作者或章节"></div>
-<button id="direct" title="打开本地文件，不复制到书库 · ⌘O"><i data-icon="folder"></i>打开阅读</button>
-<button id="add" class="primary"><i data-icon="plus"></i>导入漫画</button></div>
+<button id="direct" title="直接打开本地文件，不复制、不加入书架 · ⌘O"><i data-icon="folder"></i>直接阅读</button>
+<button id="add" class="primary" title="将漫画复制到书库，以便管理、制作和发送"><i data-icon="plus"></i>加入书架</button></div>
 <div id="alert" hidden></div>
 <div id="grid"></div>
-<footer class="row"><i data-icon="drive"></i><span id="current"></span><button class="text" id="change">更改</button><button class="text spacer" id="samples">显示样书</button></footer>
+<details id="removedWorks" hidden><summary></summary><div id="removedWorksList"></div></details>
+<footer class="row"><i data-icon="drive"></i><span id="current"></span><button class="text" id="change">管理存储</button><button class="text spacer" id="samples">显示样书</button></footer>
 <p id="hint"></p>
 </main>
 <main id="workView" class="shell" hidden>
@@ -34,21 +35,24 @@
 <article class="hero"><div id="workArt"></div><div class="description">
 <div class="row"><h1 id="workTitle"></h1><button class="plain spacer" id="describe">编辑资料</button></div>
 <div id="author"></div><div class="row" id="facts"></div><p id="summary"></p>
-<div class="row heroActions"><button class="primary" id="resume"></button><button id="append">＋ 添加章节</button><button id="lookupWork" title="用当前作品名或编号搜索 Bangumi">联网查资料</button></div>
+<div class="row heroActions"><button class="primary" id="resume"></button><button id="append">＋ 添加章节</button><button id="lookupWork" hidden title="查看导入时的查询结果" aria-live="polite"></button></div>
 </div></article>
 <article class="chapterArea">
 <div class="row chapterHeading"><h2>章节列表</h2><span id="countChapters"></span><button class="plain" id="reverse"></button>
 <div class="spacer row pickActions"><label class="row"><input type="checkbox" id="allChapters">全选</label>
 <span id="pickCount" aria-live="polite"></span>
-<button id="srPicked" disabled title="将勾选的原稿提前超分，供阅读和制作复用">提前超分</button><button id="directOriginal" disabled>直接发送</button><button id="makePicked" disabled>制作 EPUB</button><button class="primary" id="sendPicked" disabled>制作并发送</button></div></div>
+<button id="srPicked" disabled title="将勾选的原稿提前超分，供阅读和制作复用">提前超分</button><button id="directOriginal" disabled>直接发送</button><button id="makePicked" title="只制作 EPUB，保存到书库，不发送" disabled>制作 EPUB</button><button class="primary" id="sendPicked" title="按当前设置重新生成 EPUB，确认后发送" disabled>制作并发送</button></div></div>
+<div id="selectionHint" role="status"></div>
 <div id="jobMessage" role="status" hidden></div>
+<details id="removedChapters" hidden><summary></summary><div id="removedList"></div></details>
 <div id="batches" class="row"></div><div id="episodes"></div>
 
 </article></main>
 <dialog id="srBox" aria-labelledby="srHeading">
 <div class="row"><h2 id="srHeading">提前超分<small>（不制作 EPUB，不发送）</small></h2><button class="exit spacer" aria-label="关闭">×</button></div>
 <h3 id="srTitle"></h3><p id="srTarget"></p>
-<label>本机模型<select id="srModel"><option value="anime">Anime4K 2×</option><option value="fast">OpenComic 2× · 快速</option><option value="balanced">OpenComic 2× · 均衡</option></select></label>
+<div class="row srChoices"><label>超分模型<select id="srModel"><option value="anime">Anime4K 2×</option><option value="fast">OpenComic 2× · 快速</option><option value="balanced">OpenComic 2× · 均衡</option></select></label>
+<label>超分画面<select id="srTone"><option value="A">黑 · 自适应加深</option><option value="B">透亮 · 高对比</option><option value="color">保留原色</option></select></label></div>
 <div id="srCheckBlock"><b id="srSummary" role="status"></b><small id="srSpace"></small></div>
 <p>先去网纹、保护线条，再超分。结果加密保存在本机，可边读边处理，退出墨架会暂停，已完成的页会保留。<span id="srDescription"></span></p>
 <div class="row bottom"><button class="exit">取消</button><button class="primary spacer" id="srSave" disabled>开始超分</button></div>
@@ -68,13 +72,13 @@
 <label>书名<input id="collectionTitle" maxlength="80"></label>
 <div id="collectionList"></div>
 <p class="where" id="collectionNote"></p>
-<details id="collectionSettings"><summary>制作设置</summary></details>
+<details id="collectionSettings"><summary>制作设置<span id="buildSummary"></span></summary></details>
 <label class="row reviewOpt"><input type="checkbox" id="reviewSelection"><b>人工核对</b><small>先检测拼页并预览，取消勾选则自动制作</small></label><div id="recipientInfo" hidden></div><button id="setupForSend" class="text" type="button" hidden>发送设置</button>
 <div class="row bottom"><button class="exit" id="goChoose">返回选章</button><button class="primary spacer" id="submitCollection"></button></div>
 </dialog>
-<dialog id="actionsBox"><div class="row"><h2 id="chapterName"></h2><button class="exit spacer" aria-label="关闭">×</button></div><div id="formats"></div><label id="pairChoice">合并为同一话的不同版本<select id="pairTarget"></select></label><div class="row bottom"><button id="changeChapter">编辑章节</button><button class="primary spacer" id="makeChapter">制作 EPUB</button></div></dialog>
+
 <dialog id="describeBox"><div class="row"><h2>编辑作品资料</h2><button class="exit spacer" aria-label="关闭">×</button></div>
-<details id="metadataSearch"><summary>查找书名和简介</summary>
+<details id="metadataSearch"><summary>联网查资料</summary>
 <div class="row"><input type="search" id="metadataQuery" maxlength="80" placeholder="输入书名或编号" aria-label="漫画搜索词"><button id="lookup">联网搜索</button></div>
 <p id="metadataPrivacy"></p><p id="metadataStatus" role="status"></p><div id="metadataMatches"></div></details>
 <label>作品名<input id="metaName" maxlength="80"></label><label>作者<input id="metaAuthor" maxlength="100" placeholder="选填"></label>
@@ -82,6 +86,8 @@
 <label>作品封面<select id="metaCover"></select></label><div class="row bottom"><button id="saveMeta" class="primary spacer">保存资料</button></div></dialog>
 <dialog id="preferenceBox" aria-labelledby="prefTitle">
 <div class="row"><h2 id="prefTitle">设置</h2><button class="exit spacer" aria-label="关闭设置">×</button></div>
+<label class="row appearanceRow" for="themeMode"><i data-icon="sun"></i><b>外观</b>
+<select id="themeMode" class="spacer"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
 <section class="keyBlock">
 <h3 class="row"><i data-icon="shield"></i>隐私与加密</h3>
 <p>墨架会为你生成独立的书库密钥，保存在本机的系统凭据存储中。</p>
@@ -96,20 +102,23 @@
 </dialog>
 <dialog id="workflowBox" aria-labelledby="workflowHeading">
 <div class="row"><h2 id="workflowHeading">阅读、超分与制作</h2><button class="exit spacer" aria-label="关闭">×</button></div>
-<form id="workflowForm">
+<form id="workflowForm"><div class="workflowFields">
 <h3>阅读偏好</h3>
-<div class="row"><label>阅读版本<select name="version"></select></label><label>提前超分模型<select name="sr"></select></label></div>
+<div class="row"><label>阅读版本<select name="version"></select></label></div>
 <div class="row"><label>默认翻页<select name="direction"></select></label><label>默认布局<select name="spread"></select></label></div>
 <p>已读作品沿用自己的翻页和布局。实时超分每次默认关闭，阅读时可手动开启。</p>
-<h3>制作默认值</h3><div id="buildDefaults"></div>
+<h3>超分默认值</h3>
+<div class="row"><label>提前超分模型<select name="sr"></select></label><label>超分画面<select name="srTone"><option value="follow">跟随 EPUB 制作版本</option></select></label></div>
+<p>黑版和透亮版使用与 EPUB 相同的灰度调色。跟随「原图」时，超分保留原色。更换画面无需重新超分。</p>
+<h3>EPUB 制作默认值</h3><div id="buildDefaults"></div>
 <label class="row"><input type="checkbox" name="review">人工核对拼页，确认预览后再制作</label>
 <p>每次制作仍可调整。发送邮件始终需要单独确认。</p>
-<div class="row bottom"><button type="button" class="text" id="resetWorkflow">恢复默认值</button><button class="primary spacer" type="submit">保存设置</button></div>
+</div><div class="row bottom"><button type="button" class="text" id="resetWorkflow">恢复默认值</button><button class="primary spacer" type="submit">保存设置</button></div>
 </form></dialog>
 <dialog id="lookupBox" aria-labelledby="lookupHeading">
 <div class="row"><h2 id="lookupHeading">资料检索</h2><button class="exit spacer" aria-label="关闭检索设置">×</button></div>
 <h3>联网查询书名和简介</h3>
-<p>在作品详情点「联网查资料」，自动用作品名或编号搜索 Bangumi。默认仅提交搜索词。可在下方单独启用手动查询的 AI 备选。</p>
+<p>在「编辑资料 → 联网查资料」核对作品名或编号，点「联网搜索」后才会提交搜索词到 Bangumi。可在下方单独启用手动查询的 AI 备选。</p>
 <label class="row"><input type="checkbox" id="autoSfw">普通书架 · 导入后联网查询</label>
 <label class="row"><input type="checkbox" id="autoNsfw">秘密书架 · 导入后联网查询</label>
 <p>开启后，对应书架的新书名或编号会提交给 Bangumi，包括秘密书架的文字。候选资料需核对后保存。</p>
@@ -140,7 +149,7 @@
 </div>
 </div>
 <label class="row"><input type="checkbox" id="manualAI">手动查不到中文书名时使用 AI</label>
-<p>关闭后，点击「联网查资料」只查文字。开启后如需识图，普通书架可发送第一页，秘密书架发往局域网或云端前每次确认。</p>
+<p>关闭后，点击「联网搜索」只查文字。开启后如需识图，普通书架可发送第一页，秘密书架发往局域网或云端前每次确认。</p>
 <label class="row"><input type="checkbox" id="aiSfw">普通书架 · 导入后自动用 AI</label>
 <label class="row"><input type="checkbox" id="aiNsfw">秘密书架 · 导入后自动用 AI</label>
 <p>导入时可单独更改。两项都选时先联网，查不到再识图。只选 AI 会直接识别第一页。</p>
@@ -175,7 +184,7 @@
 <div class="row"><button class="primary exit spacer">知道了</button></div>
 </dialog>
 <dialog id="locations">
-<div class="row"><h2>存储位置</h2><button id="mailSetup" class="text spacer">发送设置</button><button class="exit" aria-label="关闭">×</button></div>
+<div class="row"><h2>存储位置</h2><button class="exit spacer" aria-label="关闭">×</button></div>
 <p>新导入的原稿、封面和 EPUB 存到所选目录。旧书保留在原位置，目录离线时暂停读写。</p>
 <div id="roots"></div><p>「秘密书架」中的原稿、封面和 EPUB 加密存放，密钥保存在本机的系统凭据存储。发送后邮箱及 Kindle 会保留普通副本。</p>
 <button id="choose" class="outline"><i data-icon="folder"></i>用访达选择文件夹…</button>
@@ -186,7 +195,7 @@
 <div class="row cache"><div><b id="cacheSize"></b><p>索引和临时缓存保存在本机。清理缓存会保留书籍与成品。</p></div><button id="clean" class="spacer">清理缓存</button></div>
 </dialog>
 <dialog id="importBox">
-<div class="row"><h2>导入漫画</h2><button class="exit spacer" aria-label="关闭">×</button></div>
+<div class="row"><h2>加入书架</h2><button class="exit spacer" aria-label="关闭">×</button></div>
 <label>导入到哪个书架<select id="importMode"><option value="sfw">普通书架</option><option value="nsfw">秘密书架</option></select></label>
 <p>默认选中当前书架。这一批文件都按你的选择归类。</p>
 <button id="pick" class="drop"><i data-icon="folder"></i><b>选择或拖入漫画</b><span>EPUB、PDF、CBZ、ZIP · 可多选，合计上限 4 GB</span></button>
@@ -210,25 +219,19 @@
 <div class="row" id="pdfEdit" hidden><label>所属分册<input id="editVolume" maxlength="40" placeholder="如 第1卷"></label><label>分段顺序<input type="number" id="editPart" min="1" max="9999" placeholder="不分段可留空"></label></div>
 <label>内容分类<select id="editMode"><option value="sfw">普通书架</option><option value="nsfw">秘密书架 · 加密保存并模糊封面</option></select></label>
 <p>转入「秘密书架」时会加密书库文件。切到普通书架后封面将直接显示。已加密的文件继续加密。</p>
-<div class="row bottom"><button class="text danger" id="forget">移出书架</button><button class="primary spacer" id="save">保存</button></div>
+<details id="linkedEdit" hidden><summary>文件版本</summary><div id="formats"></div>
+<label id="pairChoice">关联同一本书的不同格式（整份文件）<select id="pairTarget"></select></label></details>
+<div class="row bottom"><button class="text danger" id="forget">移出此文件</button><button class="primary spacer" id="save">保存</button></div>
 </dialog>
-<dialog id="details">
-<div class="row"><h2 id="detailTitle"></h2><button class="exit spacer" aria-label="关闭">×</button></div>
-<div class="split"><section><div id="stage"><img id="page" alt="书页预览"><div id="stageCover" hidden></div></div>
-<div class="row pager"><button id="prev" aria-label="上一页">←</button><input type="range" min="1" id="range" aria-label="页码"><span id="counter"></span><button id="next" aria-label="下一页">→</button></div>
-<div class="row"><span class="minor" id="pageInfo">原稿预览</span></div>
-</section>
-<aside><h3>制作 Kindle 电子书</h3><p>Paperwhite 6　·　1264 × 1680</p>
+<div hidden>
 <form id="options">
-<label>制作版本<select name="edition"><option value="A">黑 · 自适应加深</option><option value="B">透亮原版</option><option value="C">原图 · 仅灰度排版</option></select></label>
+<label>制作版本<select name="edition"><option value="A">黑 · 自适应加深</option><option value="B">透亮 · 高对比</option><option value="C">原图 · 仅灰度排版</option></select></label>
 <div class="row"><label>阅读方向<select name="mode"><option value="rtl">日漫 · 右到左</option><option value="ltr">普通 · 左到右</option><option value="strip">条漫分页</option></select></label>
 <label>相邻页<select name="pair"><option value="auto">自动拼合</option><option value="off">不拼合</option><option value="cover">跳过封面后强制拼合</option><option value="all">强制逐对拼合</option></select></label></div>
 <label>页面方向<select name="layout"><option value="auto">单页竖屏 · 跨页横屏</option><option value="land">全部横屏</option><option value="split">跨页拆成两页</option></select></label>
 <div class="row"><label>导出体积<select name="target"><option value="web">网传 190 MB</option><option value="mail">邮件 34 MB</option></select></label><label>画质<select name="quality"><option value="95">优先 Q95</option><option value="85">轻量 Q85</option></select></label></div>
 <div class="row"><label><input type="checkbox" name="trim" checked> 自动裁边</label><label><input type="checkbox" name="fill" checked> 铺满横屏</label></div>
-<small class="reuseHint">黑版和透亮版优先复用已保存的原稿超分，缺页自动处理。</small></form><p id="buildDest" class="where"></p>
-<label class="row reviewOpt"><input type="checkbox" id="reviewFile"><b>人工核对</b><small>先检测拼页并预览，取消勾选则自动制作</small></label><button class="primary" id="build">制作 EPUB</button><p id="progress"></p><div id="outputs"></div>
-</aside></div></dialog>
+<small class="reuseHint">黑版和透亮版优先复用已保存的原稿超分，缺页自动处理。</small></form></div>
 <dialog id="printBox" aria-labelledby="printHeading">
 <div class="printTop row">
 <h2 id="printHeading">成品预览</h2>
@@ -301,7 +304,7 @@
 <small id="styleNote">阅读方式和布局按作品保存</small>
 <label>页面适配<select id="fit"><option value="contain">适合窗口</option><option value="width">适合宽度</option><option value="height">适合高度</option></select></label>
 <label id="versionLine">阅读版本<select id="readerVersion"><option value="made">优先读成品</option><option value="original">只读原稿</option></select></label><small id="editionNote"></small>
-<label>本机超分<select id="enhancement"><option value="off">仅读取已保存的超分</option><option value="raw">仅看原图</option><option value="anime">Anime4K 2×</option><option value="fast">OpenComic 2× · 快速</option><option value="balanced">OpenComic 2× · 均衡</option></select></label><small>默认不实时计算，未保存的页显示原图。选择模型可实时超分并保存。</small><small id="srState"></small><button id="srReader">提前超分…</button><div id="srReadBar" class="srProgress" hidden><span role="status"></span><button class="text">停止</button><progress value="0" max="1"></progress></div>
+<label>本机超分<select id="enhancement"><option value="off">仅读取已保存的超分</option><option value="raw">仅看原图</option><option value="anime">Anime4K 2×</option><option value="fast">OpenComic 2× · 快速</option><option value="balanced">OpenComic 2× · 均衡</option></select></label><small>默认不实时计算，未保存的页显示原图。选择模型可实时超分并保存。</small><label id="readerToneLabel">超分画面<select id="readerTone"><option value="">自动 · 已保存或默认</option></select></label><small id="srState"></small><button id="srReader">提前超分…</button><div id="srReadBar" class="srProgress" hidden><span role="status"></span><button class="text">停止</button><progress value="0" max="1"></progress></div>
 <label>缩放　<span id="zoomVal"></span><input type="range" id="magnify" min="50" max="250" step="10" value="100"></label>
 <label>阅读背景<select id="paper"><option value="night">夜间黑</option><option value="warm">暖纸色</option><option value="white">亮白</option></select></label>
 <label>亮度　<span id="lightVal"></span><input type="range" id="light" min="35" max="115" step="5" value="100"></label>
