@@ -298,8 +298,12 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
     }
     func webView(_ w:WKWebView,runOpenPanelWith p:WKOpenPanelParameters,initiatedByFrame f:WKFrameInfo,completionHandler:@escaping([URL]?)->Void){
         let panel=NSOpenPanel();panel.allowsMultipleSelection=p.allowsMultipleSelection
-        panel.canChooseDirectories=false;panel.canChooseFiles=true
-        panel.allowedContentTypes=formats
+        panel.canChooseDirectories=p.allowsDirectories;panel.canChooseFiles = !p.allowsDirectories
+        if p.allowsDirectories {
+            panel.title="选择图片文件夹";panel.prompt="选择文件夹";panel.allowsMultipleSelection=false
+        } else {
+            panel.allowedContentTypes=formats+["jpg","jpeg","png","webp","gif","bmp","tif","tiff"].compactMap { UTType(filenameExtension:$0) }
+        }
         panel.beginSheetModal(for:main){r in completionHandler(r == .OK ? panel.urls:nil)}
     }
     func webView(_ w:WKWebView,runJavaScriptConfirmPanelWithMessage msg:String,initiatedByFrame f:WKFrameInfo,completionHandler:@escaping(Bool)->Void){

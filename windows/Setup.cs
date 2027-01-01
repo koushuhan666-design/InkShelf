@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 sealed class Installer:Form {
     readonly Label title=new Label {Text="墨架   InkShelf", Font=new Font("Microsoft YaHei UI",21,FontStyle.Bold), ForeColor=Color.FromArgb(24,79,67),AutoSize=true,Location=new Point(26,23)};
-    readonly Label info=new Label {Text="Windows x64 预览版   ·   2.1.16\n\n安装到当前用户的应用文件夹，并在桌面创建快捷方式。\n请预留 1.5 GB 空间。更新不会替换你的书库和凭据。",Location=new Point(30,90),Size=new Size(477,107)};
+    readonly Label info=new Label {Text="Windows x64 预览版   ·   2.1.17\n\n安装到当前用户的应用文件夹，并在桌面创建快捷方式。\n请预留 1.5 GB 空间。更新不会替换你的书库和凭据。",Location=new Point(30,90),Size=new Size(477,107)};
     readonly Button action=new Button {Text="安装墨架",Location=new Point(345,244),Size=new Size(146,41),BackColor=Color.FromArgb(24,79,67),ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
     readonly ProgressBar bar=new ProgressBar {Location=new Point(32,204),Size=new Size(460,9)};
     readonly Button migrate=new Button {Text="迁入已有书库…",Visible=false,Location=new Point(30,244),Size=new Size(165,41)};

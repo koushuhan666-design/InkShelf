@@ -1,24 +1,28 @@
 # InkShelf · Read manga and send EPUBs to Kindle
 
-![InkShelf 2.1.16 in dark mode with four built-in sample titles](https://github.com/user-attachments/assets/b9851c7d-0908-460e-89ea-43de2682d9e1)
+![InkShelf in dark mode with four built-in sample titles](https://github.com/user-attachments/assets/b9851c7d-0908-460e-89ea-43de2682d9e1)
 
 [简体中文](README.md) · [Usage](docs/guide.md) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md)
 
 Read local PDF, ZIP, CBZ and EPUB files on Mac or Windows. Group volumes under one cover, choose chapters and build an EPUB with a table of contents. You can also send an existing EPUB directly to Kindle. The app interface is in Simplified Chinese.
 
-## Download 2.1.16
+## Download 2.1.17
 
 | Platform | Installer | Notes and SHA-256 |
 | --- | --- | --- |
-| Apple silicon · macOS 15 or later | **[Download DMG](../../releases/download/v2.1.16-mac.1/InkShelf-Kindle-2.1.16-arm64.dmg)** | [Mac release](../../releases/tag/v2.1.16-mac.1) |
-| Windows 10 22H2 or Windows 11 · x64 | **[Download EXE](../../releases/download/v2.1.16-windows.1/InkShelf-Setup-x64.exe)** | [Windows preview](../../releases/tag/v2.1.16-windows.1) |
+| Apple silicon · macOS 15 or later | **[Download DMG](../../releases/download/v2.1.17-mac.1/InkShelf-Kindle-2.1.17-arm64.dmg)** | [Mac release](../../releases/tag/v2.1.17-mac.1) |
+| Windows 10 22H2 or Windows 11 · x64 | **[Download EXE](../../releases/download/v2.1.17-windows.1/InkShelf-Setup-x64.exe)** | [Windows preview](../../releases/tag/v2.1.17-windows.1) |
 
 - **Mac** — Open the DMG and drag InkShelf to Applications. The package includes Python, Node and Java. It uses an ad hoc signature and has no Apple notarization.
 - **Windows** — Close InkShelf before upgrading. The installer runs a self-test. This preview is unsigned. See [requirements and migration instructions](../../blob/windows-preview/windows/README.md).
 
-**[Windows 11 x64 passed basic on-device testing](docs/windows-2.1.16.md)** on January 1, 2027. The test covered installation, imports, reading, combining chapters and EPUB output. The Windows build remains a preview pending further checks, including Windows 10, GPU upscaling and Kindle delivery.
+**[Version 2.1.16 passed basic Windows 11 x64 on-device testing](docs/windows-2.1.16.md)** on January 1, 2027. The test covered installation, imports, reading, combining chapters and EPUB output. The Windows build remains a preview pending further checks, including Windows 10, GPU upscaling and Kindle delivery.
 
 Back up your library before upgrading. Keep system security protections enabled.
+
+## Import loose comic pages
+
+Click **加入书架** to select images or **选择图片文件夹** to choose a folder. Each directory with images becomes a chapter. Check page order and chapter boundaries before importing. InkShelf stores the original image bytes in a CBZ and leaves the source files in place.
 
 ## Try the sample books
 

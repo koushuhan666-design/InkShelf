@@ -198,11 +198,13 @@
 <div class="row"><h2>加入书架</h2><button class="exit spacer" aria-label="关闭">×</button></div>
 <label>导入到哪个书架<select id="importMode"><option value="sfw">普通书架</option><option value="nsfw">秘密书架</option></select></label>
 <p>默认选中当前书架。这一批文件都按你的选择归类。</p>
-<button id="pick" class="drop"><i data-icon="folder"></i><b>选择或拖入漫画</b><span>EPUB、PDF、CBZ、ZIP · 可多选，合计上限 4 GB</span></button>
-<input id="files" type="file" accept=".epub,.zip,.cbz,.pdf" multiple hidden>
+<button id="pick" class="drop"><i data-icon="folder"></i><b>选择或拖入漫画</b><span>EPUB、PDF、CBZ、ZIP 或多张图片 · 合计小于 4 GB</span></button>
+<input id="files" type="file" accept=".epub,.zip,.cbz,.pdf,.jpg,.jpeg,.png,.webp,.bmp,.gif,.tif,.tiff" multiple hidden>
+<input id="pageDirectory" type="file" webkitdirectory multiple hidden>
+<div class="row imagePick"><button class="text" id="pickDirectory"><i data-icon="folder"></i>选择图片文件夹</button><small>同一目录算一章，按页码排序</small></div>
 <label id="single">书名<input id="importName" maxlength="100"></label>
 <label>作品名（选填）<input id="importSeries" maxlength="80" list="workNames" placeholder="自动识别，也可指定同一部作品"><datalist id="workNames"></datalist></label>
-<section id="scanBox" hidden><b id="importScanSummary" role="status"></b><div id="scanRows"></div><small id="scanHelp"></small></section>
+<section id="scanBox" hidden><b id="importScanSummary" role="status"></b><div id="scanRows"></div><small id="scanHelp"></small><small id="skippedPages"></small></section>
 <div id="pdfOptions"  hidden><label>PDF 归类<select id="pdfMode"><option value="auto">自动识别作品、卷号和分段</option><option value="parts">同一本书的多个分段</option><option value="apart">每份 PDF 单独成书</option></select></label>
 <label id="pdfVolumeLabel" hidden>所属分册（选填）<input id="pdfVolume" placeholder="如 第1卷" maxlength="40"></label>
 <p id="pdfHint"></p><div id="pdfList"></div></div>
