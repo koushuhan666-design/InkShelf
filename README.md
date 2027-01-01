@@ -14,9 +14,11 @@
 | Windows 10 22H2 或 Windows 11 · x64 | **[下载 Windows 版（EXE）](../../releases/download/v2.1.16-windows.1/InkShelf-Setup-x64.exe)** | [预览版](../../releases/tag/v2.1.16-windows.1) |
 
 - **Mac**　打开 DMG，把墨架拖入「应用程序」，推出磁盘映像后启动。已内置 Python、Node 和 Java。
-- **Windows**　退出旧版后运行安装程序，按提示完成自检。需要 .NET Framework 4.8、WebView2 和 Visual C++ x64 运行库。[安装与书库迁移](../../blob/v2.1.16-windows.1/windows/README.md)
+- **Windows**　退出旧版后运行安装程序，按提示完成自检。需要 .NET Framework 4.8、WebView2 和 Visual C++ x64 运行库。[安装与书库迁移](../../blob/windows-preview/windows/README.md)
 
-升级前请备份书库。Mac 包使用本机临时签名，未经 Apple 公证。Windows 包未签名，已通过 Windows 自动构建与自检，仍待桌面实机验收。遇到系统拦截请保留安全设置。
+**[Windows 11 x64 基础实机验收通过](docs/windows-2.1.16.md)** · 2027 年 1 月 1 日。已验证安装、导入、阅读、选章合并和 EPUB 输出。Windows 10、GPU 超分及实际 Kindle 投递等项目仍待验证，Windows 版继续作为预览版提供。
+
+升级前请备份书库。Mac 包使用本机临时签名，未经 Apple 公证。Windows 包未签名。遇到系统拦截请保留安全设置。
 
 <details>
 <summary>查看 Mac 拖拽安装示意图</summary>
@@ -90,7 +92,7 @@ open "build/墨架.app"
 
 ## 查看书库密钥
 
-点右上角的齿轮打开「设置」。在「隐私与加密」中点「查看密钥」，再点「验证并显示」。Mac 和已配置 Windows Hello 的 Windows 11 可在身份验证后查看 30 秒。Windows 10 请使用[加密迁移包](../../blob/v2.1.16-windows.1/windows/README.md)备份。请勿在共享屏幕时查看，也不要将密钥写入反馈或日志。请同时阅读[备份说明](PRIVACY.md)。
+点右上角的齿轮打开「设置」。在「隐私与加密」中点「查看密钥」，再点「验证并显示」。Mac 和已配置 Windows Hello 的 Windows 11 可在身份验证后查看 30 秒。Windows 10 请使用[加密迁移包](../../blob/windows-preview/windows/README.md)备份。请勿在共享屏幕时查看，也不要将密钥写入反馈或日志。请同时阅读[备份说明](PRIVACY.md)。
 
 ## 使用前请留意
 
