@@ -129,7 +129,7 @@ $('confirmPick').onclick=async()=>{if(!chosenPath)return;await api('location',{p
 $('clean').onclick=async()=>{if(confirm('仅清理去纹缓存？原稿和成品会保留。')){await api('clear',{});await locations()}};
 let scans=new Map(),scanReady=false;
 function resetScan(){
- scans.clear();scanReady=false;$('scanBox').hidden=true;$('scanRows').replaceChildren();$('scanHelp').textContent='';
+ $('skippedPages').textContent='';scans.clear();scanReady=false;$('scanBox').hidden=true;$('scanRows').replaceChildren();$('scanHelp').textContent='';
 }
 $('importBox').addEventListener('close',()=>{if(!$('importBox').open){files=[];$('files').value='';resetScan()}});
 function countScans(){
@@ -146,7 +146,7 @@ function countScans(){
  scanReady=!error&&files.length>0;
  $('importScanSummary').textContent=files.length+' 个文件'+(error?' · 请核对章节':' · 预计 '+count+' 章 · '+pages+' 页');
  $('scanBox').classList.toggle('invalid',!!error);
- $('scanHelp').textContent=error||(files.length>1?'属于同一部漫画时，填写上方作品名。重复版本会合并。':'请核对章节数，再点下方导入。');
+ $('scanHelp').textContent=error||(files.some(f=>pageLabels.has(f))?'按文件名数字排序，图片原样保存为 CBZ。请核对书名、顺序和章节。':files.length>1?'属于同一部漫画时，填写上方作品名。重复版本会合并。':'请核对章节数，再点下方导入。');
  showDest()
 }
 async function scanFiles(list){
@@ -160,10 +160,21 @@ async function scanFiles(list){
    const f=order[i],row=node('div');scans.set(f,r);r.row=row;
    row.append(node('div','',f.name+' · '+(r.error||r.pages+' 页')));
    if(r.error)return;
+   const labels=pageLabels.get(f);
+   if(labels){
+    const order=node('details','imageOrder');
+    order.append(node('summary','','查看 '+labels.length+' 张图片的顺序'));
+    order.ontoggle=()=>{
+     if(order.open&&order.children.length===1){
+      const ol=node('ol');for(const text of labels)ol.append(node('li','',text));order.append(ol)
+     }
+    };
+    row.append(order)
+   }
    const sel=r.select=node('select'),input=r.input=node('input');
    sel.ariaLabel='章节识别 · '+f.name;
    if(r.starts.length>1)sel.add(new Option('按目录分为 '+r.starts.length+' 章','auto'));
-   sel.add(new Option(r.starts.length>1?'整个文件算 1 章':'未检测到分章 · 算 1 章','whole'));
+   sel.add(new Option(r.starts.length>1?'整个文件算 1 章':labels?'全部图片算 1 章':'未检测到分章 · 算 1 章','whole'));
    if(r.pages>1)sel.add(new Option('自定义每章起始页','custom'));
    input.value=r.starts.join(', ');input.ariaLabel='每章起始页，用逗号分隔';input.placeholder='例如 1, 21, 43';
    const hint=node('small','','每章的第一页，例如 1, 21, 43');
@@ -187,16 +198,141 @@ function beginImport(){
  $('pick').querySelector('b').textContent='选择或拖入漫画';$('importMode').value=mode;$('importSeries').setAttribute('list','workNames');updateImportQuery();
  showDest();modal('importBox')
 }
-function accept(list){
- if(!list.length)return;
- if(list.some(f=>!f.size||!/[.](epub|pdf|zip|cbz)$/i.test(f.name))||list.reduce((s,f)=>s+f.size,0)>=4*1024**3)return notify('请选择非空 EPUB、PDF、ZIP 或 CBZ，合计小于 4 GB。');
- files=list;scanFiles(list);previewPDFs(list);$('single').hidden=list.length!==1;$('importName').value=files[0].name.replace(/[.][^.]+$/,'');
- $('pick').querySelector('b').textContent=files.length===1?files[0].name:files.length+' 个文件 · '+size(files.reduce((s,f)=>s+f.size,0));showDest()
+// Keep loose pages together. A synthetic CBZ follows the same scan, duplicate,
+// encrypted storage and export paths as a CBZ supplied by the user.
+const pageExt=/\.(?:jpe?g|png|webp|bmp|gif|tiff?)$/i;
+const bookExt=/\.(?:epub|pdf|zip|cbz)$/i;
+const pageLabels=new WeakMap();
+const pageOrder=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+function pageCompare(a,b){
+ return pageOrder.compare(a,b)||(a<b?-1:a>b?1:0)
 }
-$('add').onclick=beginImport;$('pick').onclick=()=>$('files').click();$('files').onchange=e=>accept([...e.target.files]);
+const pageCRC=Uint32Array.from({length:256},(_,i)=>{
+ for(let k=0;k<8;k++)i=(i>>>1)^((i&1)?0xedb88320:0);
+ return i
+});
+async function pageArchive(groups,title,current){
+ // ZIP STORE, fixed date and numbered paths. Stream the CRC in small chunks,
+ // then reuse the original File objects without re-encoding their pixels.
+ const pieces=[],central=[],encoder=new TextEncoder(),labels=[];
+ let offset=0,centralSize=0;
+ const total=groups.reduce((n,g)=>n+g.pages.length,0);
+ if(total>65534)throw Error('图片过多，请按卷分批导入。');
+ for(const [g,group] of groups.entries()){
+  const base=group.path.split('/').pop()||'散图';
+  const label=/^\d+$/.test(base)?'第 '+base+' 话':base;
+  const dir=groups.length===1?'':(g+1)+'/'+label.replace(/[\\/\x00-\x1f]/g,'_').slice(0,100)+'/';
+  for(const [n,file] of group.pages.entries()){
+   if(!current())return;
+   if(!file.size||file.size>256*1024**2)throw Error(file.name+' 为空或超过单图 256 MB 上限。');
+   $('importScanSummary').textContent='正在本机整理图片 '+(labels.length+1)+' / '+total;
+   let crc=-1;
+   for(let pos=0;pos<file.size;pos+=1024*1024){
+    const bytes=new Uint8Array(await file.slice(pos,pos+1024*1024).arrayBuffer());
+    if(!current())return;
+    for(let k=0;k<bytes.length;k++)crc=(crc>>>8)^pageCRC[(crc^bytes[k])&255]
+   }
+   const name=encoder.encode(dir+String(n+1).padStart(6,'0')+file.name.match(pageExt)[0].toLowerCase());
+   const local=new DataView(new ArrayBuffer(30)),entry=new DataView(new ArrayBuffer(46));
+   local.setUint32(0,0x04034b50,true);local.setUint16(4,20,true);local.setUint16(6,0x800,true);
+   local.setUint16(12,33,true);local.setUint32(14,~crc,true);
+   local.setUint32(18,file.size,true);local.setUint32(22,file.size,true);local.setUint16(26,name.length,true);
+   entry.setUint32(0,0x02014b50,true);entry.setUint16(4,20,true);
+   new Uint8Array(entry.buffer,6,26).set(new Uint8Array(local.buffer,4));
+   entry.setUint32(42,offset,true);
+   pieces.push(local.buffer,name,file);central.push(entry.buffer,name);
+   centralSize+=46+name.length;offset+=30+name.length+file.size;
+   labels.push((groups.length>1?group.path+' / ':'')+file.name)
+  }
+ }
+ if(offset+centralSize+128>=4*1024**3)throw Error('合计须小于 4 GB，请按卷分批导入。');
+ const end=new DataView(new ArrayBuffer(22)),mark=encoder.encode('InkShelf-Pages-1');
+ end.setUint32(0,0x06054b50,true);end.setUint16(8,total,true);end.setUint16(10,total,true);
+ end.setUint32(12,centralSize,true);end.setUint32(16,offset,true);end.setUint16(20,mark.length,true);
+ const cbz=new File([new Blob(pieces),new Blob(central),end.buffer,mark],title+'.cbz',{type:'application/vnd.comicbook+zip'});
+ pageLabels.set(cbz,labels);return cbz
+}
+function droppedItems(data){
+ // Snapshot entries during drop. Chromium returns at most 100 per read.
+ const plain=[...data.files],entries=[...(data.items||[])].filter(i=>i.kind==='file').map(i=>i.webkitGetAsEntry?.());
+ if(!entries.length||entries.some(e=>!e)||!entries.some(e=>e.isDirectory))return plain;
+ return (async()=>{
+  const list=[];
+  async function walk(e,dir){
+   if(e.name.startsWith('.')||e.name==='__MACOSX')return;
+   if(e.isFile){
+    const file=await new Promise((ok,fail)=>e.file(ok,fail));
+    list.push({file,dir});return
+   }
+   const reader=e.createReader();
+   for(;;){
+    const batch=await new Promise((ok,fail)=>reader.readEntries(ok,fail));
+    if(!batch.length)break;
+    for(const child of batch)await walk(child,dir+e.name+'/')
+   }
+  }
+  for(const entry of entries)await walk(entry,'');
+  return list
+ })()
+}
+async function accept(input){
+ if(uploading)return;
+ const pending=files=[];
+ const current=()=>files===pending&&$('importBox').open;
+ resetScan();$('scanBox').hidden=false;$('pdfOptions').hidden=true;$('single').hidden=true;
+ $('pick').querySelector('b').textContent='选择或拖入漫画';
+ $('importScanSummary').textContent='正在读取所选文件…';showDest();
+ try{
+  const selected=await input;
+  if(!current())return;
+  const groups=new Map(),booksToImport=[];
+  let bytes=0,ignored=0;
+  for(const item of selected){
+   const f=item.file||item,dir=(item.dir??(f.webkitRelativePath||'').split('/').slice(0,-1).join('/')).replace(/\/$/,'');
+   if(f.name.startsWith('.')||dir.split('/').some(v=>v.startsWith('.')||v==='__MACOSX'))continue;
+   if(pageExt.test(f.name)){
+    if(!groups.has(dir))groups.set(dir,[]);
+    groups.get(dir).push(f)
+   }else if(!dir&&bookExt.test(f.name))booksToImport.push(f);
+   else{ignored++;continue}
+   if(!f.size)throw Error(f.name+' 是空文件，请重新选择。');
+   bytes+=f.size
+  }
+  if(!booksToImport.length&&!groups.size)throw Error('没有找到可导入的文件。请选择漫画文件，或包含 JPG、PNG、WebP 等图片的文件夹。');
+  if(bytes>=4*1024**3)throw Error('合计须小于 4 GB，请分批导入。');
+  const byRoot=new Map();
+  for(const path of [...groups.keys()].sort(pageCompare)){
+   const root=path.split('/')[0],pages=groups.get(path).sort((a,b)=>pageCompare(a.name,b.name));
+   if(!byRoot.has(root))byRoot.set(root,[]);
+   byRoot.get(root).push({path,pages})
+  }
+  for(const [root,dirs] of byRoot){
+   const fallback=dirs[0].pages[0].name.replace(pageExt,'').replace(/[\s_.-]*\d+$/,'').trim();
+   const cbz=await pageArchive(dirs,(root||fallback||'图片漫画').slice(0,100),current);
+   if(!current())return;
+   booksToImport.push(cbz)
+  }
+  if(booksToImport.reduce((n,f)=>n+f.size,0)>=4*1024**3)throw Error('合计须小于 4 GB，请分批导入。');
+  const list=files=booksToImport;
+  $('single').hidden=list.length!==1;$('importName').value=list[0].name.replace(/[.][^.]+$/,'');
+  $('pick').querySelector('b').textContent=list.length===1?list[0].name:list.length+' 个文件 · '+size(bytes);
+  scanFiles(list);$('skippedPages').textContent=ignored?'已跳过 '+ignored+' 个非图片或不支持的文件。':'';
+  previewPDFs(list);showDest()
+ }catch(e){
+  if(!current())return;
+  $('scanBox').classList.add('invalid');
+  $('importScanSummary').textContent=e instanceof DOMException?'读取失败，请检查图片权限和网盘连接。':e.message
+ }
+}
+$('pickDirectory').onclick=()=>$('pageDirectory').click();
+$('files').onchange=$('pageDirectory').onchange=e=>{
+ const picked=[...e.target.files];e.target.value='';
+ if(picked.length)accept(picked)
+};
+$('add').onclick=beginImport;$('pick').onclick=()=>$('files').click();
 document.ondragover=e=>{e.preventDefault();if(!document.querySelector('dialog[open]'))document.body.classList.add('drag')};
 document.ondragleave=e=>{if(!e.relatedTarget)document.body.classList.remove('drag')};
-document.ondrop=e=>{e.preventDefault();document.body.classList.remove('drag');if(uploading||document.querySelector('dialog[open]:not(#importBox)'))return;if(!$('importBox').open)beginImport();accept([...e.dataTransfer.files])};
+document.ondrop=e=>{e.preventDefault();document.body.classList.remove('drag');if(uploading||document.querySelector('dialog[open]:not(#importBox)'))return;if(!$('importBox').open)beginImport();accept(droppedItems(e.dataTransfer))};
 $('importBox').oncancel=e=>{if(uploading)e.preventDefault()};
 $('submit').onclick=async()=>{
  if(uploading||!files.length||!scanReady)return;

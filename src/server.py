@@ -913,8 +913,20 @@ def scan_import():
                 digest=src.put(f.stream)
                 count=reader.info(src)[0]
                 if not count:raise ValueError()
+                if ext=='.cbz':
+                    with vault.archive(src) as archive:
+                        if archive.comment==b'InkShelf-Pages-1':
+                            for number,entry in enumerate(engine.image_entries(archive),1):
+                                try:
+                                    if entry.file_size>256*1024**2:raise ValueError()
+                                    with archive.open(entry) as stream,Image.open(stream) as page:
+                                        if min(page.size)<16 or page.width*page.height>60000000:raise ValueError()
+                                        page.load()
+                                except Exception:
+                                    raise Problem(f'第 {number} 张图片损坏或尺寸不支持，请检查后重新选择。')
                 toc=enrich.chapters(enrich.parse(src),count)
                 rows.append(dict(pages=count,starts=[e['page'] for e in toc] or [1],digest=digest))
+        except Problem as e:rows.append(dict(error=str(e)))
         except Exception:rows.append(dict(error='读取失败，请检查文件格式和磁盘空间。'))
     return dict(rows=rows)
 

@@ -224,8 +224,8 @@ function drawWorks(){
   }
   const pane=node('button','empty dropTarget');
   pane.innerHTML='<svg aria-hidden="true" viewBox="0 0 182 104" fill="none" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="91" cy="91" rx="81" ry="5" fill="#e6ece5"/><g stroke="#376856" stroke-width="1.8"><rect x="30" y="26" width="17" height="61" rx="3" fill="#b4d1bf"/><rect x="47" y="15" width="21" height="72" rx="3" fill="#356854"/><rect x="68" y="31" width="14" height="56" rx="2" fill="#fffdf5"/><path d="M34 34h9m-9 4h9m-9 41h9m29-37h6m-6 34h6"/><path stroke="#f5f8e9" d="M53 26h9m-9 4h9m-5 10v18m-4 19h9"/><g transform="rotate(-16 102 86)"><rect x="98" y="21" width="18" height="66" rx="2" fill="#ebd5af"/><path d="M103 29h8m-8 5h8m-8 44h8"/></g><path fill="#fffdf5" d="M127 65h24l-4 19q-1 3-4 3h-8q-3 0-4-3Z"/><path d="M139 65v-17m0 13 8-11m-8 8-7-6"/><path fill="#94b7a2" d="M138 50q-1-18 12-22 1 15-12 22Zm-2 6q-13-1-17-14 11 1 17 14Zm9-1q3-11 15-11-4 11-15 11Z"/><path d="M18 88h146"/></g></svg>';
-  pane.append(node('span','dropTitle','拖入漫画，或点此选择文件'),node('span','dropTypes','EPUB　 PDF　 ZIP　 CBZ'));
-  pane.onclick=()=>{beginImport();$('files').click()};area.append(pane);return
+  pane.append(node('span','dropTitle','拖入漫画或图片文件夹，或点此导入'),node('span','dropTypes','EPUB　PDF　ZIP　CBZ　图片或图片文件夹'));
+  pane.onclick=beginImport;area.append(pane);return
  }
  let row=node('div','collection');area.append(row);
  for(const w of list){

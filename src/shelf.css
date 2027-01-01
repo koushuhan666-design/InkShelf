@@ -562,3 +562,14 @@ header .name{white-space:nowrap;font-size:13px;color:var(--accent)}
 #removedWorksList span{overflow-wrap:anywhere;color:var(--ink)}
 #removedWorksList small{flex-shrink:0}
 #removedWorks:not([hidden])+footer{margin-top:12px;padding-top:10px;border-top:none}
+
+#importBox .imagePick{margin:5px 0 10px;flex-wrap:wrap;gap:4px 12px}
+.imagePick small,#skippedPages,.imageOrder ol{color:var(--muted);font-size:12px}
+#skippedPages:not(:empty){display:block;margin-top:4px}
+.imageOrder summary{color:var(--accent);cursor:pointer;width:fit-content}
+.imageOrder ol{margin:4px 0;max-height:95px;overflow:auto;padding-left:38px}
+
+#importBox .bottom{position:sticky;bottom:-25px;z-index:1;background:var(--surface,#fff);padding:12px 0 16px;margin-bottom:-16px}
+#importBox{scroll-padding-bottom:78px}
+#importBox .drop{margin-top:8px;padding:12px}
+:root[data-theme=dark] #importDisclosure{background:var(--soft);color:var(--ink)}
