@@ -297,7 +297,8 @@ final class InkShelf: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigatio
                     self.web.callAsyncJavaScript("window.receiveFolder(path)",arguments:["path":path],in:nil,in:.page,completionHandler:nil)
                 }
             }
-        }else if action=="reveal",let path=d["value"],path.hasSuffix(".epub"){
+        }else if action=="reveal",let path=d["value"],path.hasPrefix("/"),
+                 path.hasSuffix(".epub") || ["original.pdf","original.cbz","original.zip"].contains(URL(fileURLWithPath:path).lastPathComponent){
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)])
         }
     }

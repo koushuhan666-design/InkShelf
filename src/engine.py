@@ -215,6 +215,17 @@ def groups(images,mode,pair,marks,edition,offset=0):
                     im.paste(l);im.paste(r,(l.width,0));pending=None
         yield num,through,im,a,note,report
 
+def finish_tone(output,edition,style='bright'):
+    """The reader uses the same final ink curves as EPUB, without Kindle margins."""
+    if edition=='A':
+        from ink_tone import adaptive_ink
+        output,weight=adaptive_ink(output)
+        return output,('黑 · 自适应加深强度 '+str(round(weight*100))+'%' if weight>.005 else '黑 · 保留原有明暗')
+    if edition=='B' and style=='bright':
+        from bright import high_contrast
+        return high_contrast(output),'透亮高对比'
+    return output,'标准'
+
 def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,style="classic",edition="B",images=None,marks=None,trial=None,reuse=None,stored=None,first=1):
     marks=marks or {}
     pages=[]
@@ -291,16 +302,7 @@ def render(path,out,mode,pair,layout,trim,log,quality=95,clean=False,fill=False,
                     with render_lock:soft,normal,bold=v4.stages(piece,'periodic' if style=='bright' else style,w,h,log)
                     chosen=bold if edition=='A' else normal
                 output=page_canvas(chosen,land,fill)
-                if edition=='A':
-                    from ink_tone import adaptive_ink
-                    output,weight=adaptive_ink(output)
-                    label='黑 · 自适应加深强度 '+str(round(weight*100))+'%' if weight>.005 else '黑 · 保留原有明暗'
-                else:
-                    label='标准'
-                    if style=='bright':
-                        from bright import high_contrast
-                        output=high_contrast(output)
-                        label='透亮高对比'
+                output,label=finish_tone(output,edition,style)
                 variants=[(edition,Image.fromarray(output),label)]
             elif clean:
                 up,plain,deep=refine.super_stages(piece,w,h)

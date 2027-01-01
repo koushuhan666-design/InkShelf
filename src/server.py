@@ -7,6 +7,7 @@ sys.path[:0]=[str(ROOT),str(ROOT/'packages')]
 from flask import Flask, request, send_file, abort, jsonify
 from PIL import Image, ImageFilter, ImageOps
 from waitress import create_server
+import unicodedata
 import vault,fcntl,sr_store
 import engine, epub_limit, v4, reader, enrich, kindle_mail
 os.umask(0o077)
@@ -37,7 +38,7 @@ def first(q,*args):
     a=sql(q,*args)
     if not a:abort(404)
     return a[0]
-def book(i):return first('select * from books where id=?',i)
+def book(i):return first('select * from active_books where id=?',i)
 def location(i):return first('select * from locations where id=?',i)
 def active():return first('select * from locations where active=1')
 def ishere(loc):
@@ -91,7 +92,7 @@ def save_root(path):
 def visible_exports(b,private_map=None):
     files=json.loads(b['exports'])
     if not any('members' in f for f in files):return files
-    if private_map is None:private_map={x['id']:x['private'] for x in sql('select id,private from books')}
+    if private_map is None:private_map={x['id']:x['private'] for x in sql('select id,private from active_books')}
     return [f for f in files if 'members' not in f or all(private_map.get(i)==b['private'] for i in f['members'])]
 
 def output_asset(b,record):
@@ -174,6 +175,13 @@ def init(secret=None):
     sql('create table if not exists protected_ids(id text primary key)')
     sql('insert or ignore into protected_ids select id from books where private=1 and demo=0')
     sql('create table if not exists workflow(id integer primary key, prefs text)')
+    sql('create table if not exists appearance(id integer primary key, theme text)')
+    sql('create table if not exists hidden_chapters(member text,a integer,z integer,primary key(member,a,z))')
+    sql('create table if not exists removed_works(member text primary key, batch text, removed real)')
+    sql('create view if not exists active_books as select * from books where id not in (select member from removed_works)')
+    sql('''create table if not exists submissions(
+        recipient_key text, member text, first_page integer, last_page integer, stamp integer, partial integer,
+        primary key(recipient_key,member,first_page,last_page))''')
 def check_name(s):
     if not isinstance(s,str) or not s.strip():raise Problem('请填写书名。')
     return s.strip()[:100]
@@ -199,9 +207,11 @@ def insert(f,loc,priv,title,series,grouping="auto",volume="",ordinal=0,chapter_p
                 while chunk:=f.stream.read(1024*1024):
                     h.update(chunk);fd.write(chunk)
             digest=h.hexdigest()
+        if sql('select 1 from books join removed_works on id=member where digest=? and private=?',digest,int(priv)):
+            raise Problem('此文件在「已删除作品」中，请在书架底部恢复。')
         if sql('select id from books where digest=?',digest):raise Problem('书库已有相同内容，已跳过。')
         if ext=='.epub':
-            for old in sql('select exports from books where private=?',int(priv)):
+            for old in sql('select exports from active_books where private=?',int(priv)):
                 if any(e.get('digest')==digest for e in json.loads(old['exports'])):
                     raise Problem('这份 EPUB 已在原章节的成品中，可直接从章节菜单阅读。')
         pages=reader.info(src)[0]
@@ -228,7 +238,7 @@ def insert(f,loc,priv,title,series,grouping="auto",volume="",ordinal=0,chapter_p
                 result.update(volume=volume or '分段',part=ordinal,partName='')
             if grouping=='apart':result.update(series='',volume='',part=0,partName='')
             if grouping=='auto' and not series and result['series'] and info.get('author'):
-                authors={json.loads(x['info']).get('author','').strip().casefold() for x in sql('select d.info from books b join descriptions d on b.id=d.id where b.series=? collate nocase and b.private=? and b.demo=0',result['series'],int(priv))}
+                authors={json.loads(x['info']).get('author','').strip().casefold() for x in sql('select d.info from active_books b join descriptions d on b.id=d.id where b.series=? collate nocase and b.private=? and b.demo=0',result['series'],int(priv))}
                 if authors-{''} and info['author'].strip().casefold() not in authors:
                     result.update(series='',conflict='同名作品作者不同，已单独保留')
             info.update(result)
@@ -239,7 +249,7 @@ def insert(f,loc,priv,title,series,grouping="auto",volume="",ordinal=0,chapter_p
         if ext in ('.zip','.cbz','.epub'):
             manifest=info['manifest']=enrich.page_manifest(src)
             chapter=enrich.chapter_id(title,info)
-            options=sql('select b.*,d.info from books b left join descriptions d on b.id=d.id where b.demo=0 and b.private=? and b.pages=?',int(priv),pages) if manifest else []
+            options=sql('select b.*,d.info from active_books b left join descriptions d on b.id=d.id where b.demo=0 and b.private=? and b.pages=?',int(priv),pages) if manifest else []
             for o in options:
                 other=Path(o['source']).suffix
                 if other not in ('.zip','.cbz','.epub') or (ext=='.epub')==(other=='.epub'):continue
@@ -282,7 +292,18 @@ def offline(e):return {'error':'读写失败。请检查空间、目录权限及
 def large(e):return {'error':'单次导入上限为 4 GB，请分批操作。'},413
 def route(path,method='GET'):return app.route('/'+key+'/'+path,methods=[method])
 @route('')
-def main():return send_file(ROOT/'shelf.html')
+def main():
+    saved=sql("select theme from appearance where id=1")
+    mode=saved[0]['theme'] if saved else 'system'
+    if mode not in ('light','dark','system'):mode='system'
+    page=(ROOT/'shelf.html').read_text(encoding='utf-8')
+    return page.replace('<html ',f'<html data-theme="{mode}" ',1)
+@route('appearance','POST')
+def appearance():
+    theme=request.json.get('theme')
+    if theme not in ('light','dark','system'):abort(400)
+    sql('insert or replace into appearance values(1,?)',theme)
+    return dict(theme=theme)
 @route('shelf.css')
 def css():return send_file(ROOT/'shelf.css')
 @route('reader.js')
@@ -531,7 +552,7 @@ def first_title(i):
 def describe(i):
     with changes:
         b=book(i);d=request.json
-        group=[x for x in sql('select * from books where private=? and demo=?',b['private'],b['demo']) if x['series'].strip().casefold()==b['series'].strip().casefold()] if b['series'] else [b]
+        group=[x for x in sql('select * from active_books where private=? and demo=?',b['private'],b['demo']) if x['series'].strip().casefold()==b['series'].strip().casefold()] if b['series'] else [b]
         if sorted(d.get('ids',[]))!=sorted(x['id'] for x in group) or d.get('cover') not in d.get('ids',[]):raise Problem('章节已变化，请刷新后重试。')
         new=check_name(d['name'])[:80]
         with connect() as c:
@@ -565,30 +586,234 @@ def shared_toc(b,meta):
     chosen=meta
     if meta.get('manifest'):
         peers=sql("""select d.info from variants v join variants w on v.groupid=w.groupid
-            join books p on p.id=w.member join descriptions d on d.id=p.id
+            join active_books p on p.id=w.member join descriptions d on d.id=p.id
             where v.member=? and p.pages=? and p.private=? order by p.created desc,p.id""",
             b['id'],b['pages'],b['private'])
         info=[json.loads(x['info']) for x in peers]
         peers=[x for x in info if x.get('manifest')==meta['manifest']]
         if peers:
             chosen=max(peers,key=lambda m:(bool(m.get('manualToc')),len(enrich.chapters(m,b['pages'])) if not m.get('manualToc') else 0))
-    return enrich.chapters(chosen,b['pages'])
+    toc=enrich.chapters(chosen,b['pages'])
+    labels=meta.get('chapterLabels',{})
+    for entry in toc:
+        entry['title']=labels.get(str(entry['page']),entry['title'])
+    return toc
+
+@route('chapter-title/<i>','POST')
+def chapter_title(i):
+    with changes:
+        b=access(i);d=request.json
+        start,end=d.get('start'),d.get('end')
+        if type(start)!=int or type(end)!=int:abort(400)
+        bounds=chapter_bounds(b)
+        if (start,end) not in bounds or (start,end) in hidden_ranges(i):raise Problem('章节已变化，请重新打开目录。')
+        name=check_name(d.get('title'))
+        members=sql('''select b.* from active_books b join variants v on b.id=v.member
+            where v.groupid=(select groupid from variants where member=?) and b.private=? and b.series=? collate nocase''',i,b['private'],b['series']) or [b]
+        with connect() as c:
+            for x in members:
+                if x['pages']!=b['pages'] or (start,end) not in chapter_bounds(x):continue
+                row=c.execute('select info from descriptions where id=?',(x['id'],)).fetchone()
+                meta=json.loads(row[0]) if row else {}
+                meta.setdefault('chapterLabels',{})[str(start)]=name
+                c.execute('insert or replace into descriptions values(?,?)',(x['id'],json.dumps(meta)))
+    return dict(ok=True)
+
+# Recheck changed files, including equal-sized replacements. Never cache file contents.
+from functools import lru_cache
+def file_stamp(asset):
+    path=asset.file if isinstance(asset,vault.Asset) else asset
+    if path.is_symlink() or not path.is_file():raise OSError()
+    st=path.stat()
+    return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+
+@lru_cache(maxsize=4096)
+def file_hash(asset,stamp):
+    with asset.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
+    if file_stamp(asset)!=stamp:raise OSError()
+    return digest
+
+def verified(asset,digest):
+    try:return bool(digest) and file_hash(asset,file_stamp(asset))==digest
+    except Exception:return False
+
+@lru_cache(maxsize=16384)
+def checked_page(asset,stamp):
+    with asset.open('rb') as stream:
+        data=stream.read()
+    with Image.open(io.BytesIO(data)) as im:
+        if im.format!='PNG':return False
+        im.verify()
+    return file_stamp(asset)==stamp
+
+def page_cached(store,n,method):
+    try:
+        asset=store.asset(n,method)
+        return checked_page(asset,file_stamp(asset))
+    except Exception:return False
+
+@route('chapter-sr','POST')
+def chapter_sr():
+    # Only scan the currently displayed batch, on demand, outside shelf refresh.
+    entries=request.json.get('chapters')
+    if not isinstance(entries,list) or len(entries)>50:abort(400)
+    sources={};result=[]
+    for entry in entries:
+        i,a,z=entry['id'],entry['start'],entry['end']
+        if i not in sources:
+            b=book(i)
+            if bool(b['private'])!=(request.json.get('mode')=='nsfw'):abort(403)
+            try:
+                src=folder(b)/b['source']
+                store=sr_store.Store(src)
+                sources[i]=(store if store.dir.is_dir() and store.valid() else None,set(chapter_bounds(b)))
+            except (OSError,Problem):sources[i]=(None,set())
+        store,bounds=sources[i]
+        if not store or (a,z) not in bounds:
+            result.append(0);continue
+        count=0
+        for n in range(a,z+1):
+            for method in store.available(n):
+                if page_cached(store,n,method):
+                    count+=1;break
+        result.append(count if store.valid() else 0)
+    return dict(counts=result)
+
+def hidden_ranges(i):
+    return {(r['a'],r['z']) for r in sql('select a,z from hidden_chapters where member=?',i)}
+
+@route('chapter-visibility/<i>','POST')
+def chapter_visibility(i):
+    with changes:
+        b=access(i);d=request.json
+        a,z,hide=d.get('start'),d.get('end'),d.get('hide')
+        if type(a)!=int or type(z)!=int or type(hide)!=bool:abort(400)
+        members=sql("""select b.* from active_books b join variants v on v.member=b.id
+            where v.groupid=(select groupid from variants where member=?) and b.private=? and b.series=? collate nocase""",i,b['private'],b['series']) or [b]
+        if sorted(x['id'] for x in members)!=sorted(d.get('members',[])):
+            raise Problem('文件版本已变化，请刷新后重试。')
+        for x in members:
+            if x['status'] in ('排队中','制作中') or _sr_state['active']:raise Problem('请等待处理结束后再试。')
+            if (a,z) not in chapter_bounds(x):raise Problem('各版本的章节范围不一致，请先解除关联。')
+        with connect() as c:
+            for x in members:
+                cmd='insert or ignore into hidden_chapters values(?,?,?)' if hide else 'delete from hidden_chapters where member=? and a=? and z=?'
+                c.execute(cmd,(x['id'],a,z))
+    return dict(ok=True)
+
+@route('remove-output/<i>','POST')
+def remove_output(i):
+    with changes:
+        b=access(i);d=request.json;name=d.get('name')
+        if not isinstance(name,str) or Path(name).name!=name or not name.lower().endswith('.epub') or name.casefold()==b['source'].casefold():abort(400)
+        records=json.loads(b['exports'])
+        matches=[f for f in records if f['name'].casefold()==name.casefold()]
+        if len(matches)!=1:raise Problem('成品已变化，请刷新后再试。')
+        f=matches[0]
+        if (f not in visible_exports(b) or f['name']!=name or not f.get('master',True)
+            or not f.get('digest') or f['digest']!=d.get('digest') or f.get('selection',[])!=d.get('selection',[])
+            or f.get('members',[])!=d.get('members',[])):
+            raise Problem('成品或包含的章节已变化，请重新确认。')
+        ids=set(f.get('members',[]))|{i}
+        if _sr_state['active'] or any(book(j)['status'] in ('制作中','排队中') for j in ids):
+            raise Problem('请等待处理结束后再删除成品。')
+        asset=output_asset(b,f)
+        path=asset.file if isinstance(asset,vault.Asset) else asset
+        if path.parent.is_symlink() or not verified(asset,f['digest']):raise Problem('成品缺失或内容有变化，已停止删除。')
+        # Only stage the exact validated master. Restore it if saving the encrypted index fails.
+        temp=path.with_name('.ink-remove-'+uid())
+        stamp=file_stamp(asset)
+        path.rename(temp)
+        try:
+            if file_stamp(temp)[:4]!=stamp[:4]:raise Problem('文件已变化，请刷新后再试。')
+            records.remove(f)
+            with connect() as c:
+                c.execute('update books set exports=?,progress=? where id=?',(json.dumps(records),'',i))
+                for table in ('positions','offsets','reading_modes'):
+                    c.execute('delete from '+table+' where key=?',(i+':'+name,))
+        except BaseException:
+            temp.rename(path);raise
+        for code,entry in list(reading.items()):
+            if entry[1]==i+':'+name:reading.pop(code,None)
+        try:temp.unlink()
+        except OSError:return dict(ok=True,warning='已移除成品记录，磁盘暂存文件未能清理。')
+    return dict(ok=True)
+
+def work_key(b):
+    if not b['series']:return ('file',b['id'])
+    return ('series',unicodedata.normalize('NFKC',b['series']).lower().strip())
+
+def removed_list(private,demos):
+    removed={}
+    for b in sql("""select r.batch,b.title,b.series,b.demo from removed_works r join books b on b.id=r.member
+                    where b.private=? and b.demo<=? order by r.removed desc""",private,demos):
+        item=removed.setdefault(b['batch'],dict(batch=b['batch'],title=b['series'] or b['title'],demo=b['demo'],count=0))
+        item['count']+=1
+    return list(removed.values())
+
+@route('remove-work/<i>','POST')
+def remove_work(i):
+    with changes:
+        b=access(i)
+        group=[x for x in sql('select * from active_books where private=? and demo=?',b['private'],b['demo']) if work_key(x)==work_key(b)]
+        ids={x['id'] for x in group}
+        requested=request.json.get('members')
+        if not isinstance(requested,list) or sorted(ids)!=sorted(requested):
+            raise Problem('作品内容已变化，请刷新后重新确认。')
+        if _sr_state['active'] or any(x['status'] in ('排队中','制作中') for x in group):
+            raise Problem('请等待制作、发送或超分完成。')
+        batch=uid();stamp=time.time()
+        with connect() as c:
+            c.executemany('insert into removed_works values(?,?,?)',[(j,batch,stamp) for j in ids])
+        for j in ids:
+            unlocked.pop(j,None);cover_keys.pop(j,None);cover_expiry.pop(j,None)
+        for code,entry in list(reading.items()):
+            if entry[1].split(':',1)[0] in ids:reading.pop(code,None)
+    return dict(ok=True)
+
+@route('restore-work','POST')
+def restore_work():
+    with changes:
+        data=request.json
+        if data.get('mode') not in ('sfw','nsfw'):abort(400)
+        batch=data.get('batch')
+        rows=sql('select b.* from books b join removed_works r on r.member=b.id where r.batch=?',batch)
+        if not rows or any(b['private']!=int(data['mode']=='nsfw') for b in rows):abort(404)
+        b=rows[0]
+        if b['series'] and any(work_key(x)==work_key(b) for x in sql('select * from active_books where private=? and demo=?',b['private'],b['demo'])):
+            if data.get('merge') is not True:return dict(merge=True)
+        sql('delete from removed_works where batch=?',batch)
+        return dict(ok=True)
 
 @route('books')
 def books():
     demos=first('select demos from prefs')['demos']
     private=int(request.args.get('mode')=='nsfw')
-    rows=sql('select id,title,series,private,loc,pages,bytes,demo,status,progress,exports,source from books where private=? and demo<=? order by created desc',private,demos)
+    rows=sql('select id,title,series,private,loc,pages,bytes,demo,status,progress,exports,source from active_books where private=? and demo<=? order by created desc',private,demos)
     allmeta={m['id']:json.loads(m['info']) for m in sql('select * from descriptions')}
     positions={m['key']:m for m in sql('select key,page,stamp from positions')}
     variants={m['member']:m['groupid'] for m in sql('select * from variants')}
-    private_map={x['id']:x['private'] for x in sql('select id,private from books')}
+    private_map={x['id']:x['private'] for x in sql('select id,private from active_books')}
     jobs={x['id']:x['stamp'] for x in sql('select * from last_jobs')}
+    address=recipient().get('address')
+    sent={};hidden={}
+    for h in sql('select * from hidden_chapters'):hidden.setdefault(h['member'],[]).append([h['a'],h['z']])
+    if address:
+        for h in sql('select * from submissions where recipient_key=?',destination_key(address)):
+            if private_map.get(h['member'])==private:
+                sent.setdefault(h['member'],[]).append([h['first_page'],h['last_page'],h['stamp'],h['partial']])
     for r in rows:
         r['sealed']=bool(r['private'] and not r['demo'])
         if not r['demo'] and not r['private']:
             r['sealed']=bool(sql('select id from protected_ids where id=?',r['id']))
         r['jobTime']=jobs.get(r['id'],0)
+        r['hiddenRanges']=hidden.get(r['id'],[])
+        r['sentRanges']=sent.get(r['id'],[])
+        try:
+            directory=folder(r) if r['demo'] else book_directory(r)
+            source=vault.Asset(directory,r['source']) if r['sealed'] else directory/r['source']
+            r['sourceOK']=source.is_file() and not source.is_symlink() and source.stat().st_size==r['bytes']
+        except Exception:r['sourceOK']=False
         r['variant']=variants.get(r['id'],r['id'])
         r['info']=allmeta.get(r['id'],{})
         r['info'].pop('fingerprints',None)
@@ -602,7 +827,7 @@ def books():
             try:
                 directory=dest(r) if r['demo'] else book_directory(r)
                 path=vault.Asset(directory,record['name']) if r['sealed'] or record.get('sealed') else directory/record['name']
-                record['available']=path.is_file() and not path.is_symlink() and path.stat().st_size==record['size']
+                record['available']=path.is_file() and not path.is_symlink() and path.stat().st_size==record['size'] and verified(path,record.get('digest'))
             except Exception:
                 record['available']=False
         r['format']=Path(r.pop('source')).suffix[1:].upper()
@@ -629,9 +854,9 @@ def books():
                     b=byid.get(i)
                     if b and u<=pos['page']<=v and pos['stamp']>b['stamp']:
                         b.update(stamp=pos['stamp'],read=a+round((pos['page']-u)*(z-a)/max(1,v-u)))
-    return dict(books=rows,defaults=workflow_defaults(),readerVersion=version,locations=locs,demos=demos,manualAI=opts['manualAI'],visionEnabled=opts['enabled'],visionProvider=opts['provider'],visionBase=opts['base'],autoAI=dict(sfw=opts['aiSfw'],nsfw=opts['aiNsfw']),autoQueries=dict(sfw=opts['autoSfw'],nsfw=opts['autoNsfw']))
+    return dict(books=rows,removed=removed_list(private,demos),defaults=workflow_defaults(),readerVersion=version,locations=locs,demos=demos,manualAI=opts['manualAI'],visionEnabled=opts['enabled'],visionProvider=opts['provider'],visionBase=opts['base'],autoAI=dict(sfw=opts['aiSfw'],nsfw=opts['aiNsfw']),autoQueries=dict(sfw=opts['autoSfw'],nsfw=opts['autoNsfw']))
 WORKFLOW_DEFAULTS=dict(edition='A',mode='rtl',pair='auto',layout='auto',target='web',quality=95,
-                       trim=True,fill=True,review=False,sr='anime',direction='auto',spread='single')
+                       trim=True,fill=True,review=False,sr='anime',srTone='follow',direction='auto',spread='single')
 def workflow_defaults():
     row=sql('select prefs from workflow where id=1')
     return {**WORKFLOW_DEFAULTS,**(json.loads(row[0]['prefs']) if row else {})}
@@ -645,7 +870,7 @@ def set_workflow():
     opts={k:data.get(k,v) for k,v in WORKFLOW_DEFAULTS.items()}
     build_options(opts)
     if (opts['direction'] not in ('auto','ltr','rtl','scroll','vertical') or opts['spread'] not in ('single','double')
-        or opts['sr'] not in sr_store.METHODS or any(type(opts[k]) is not bool for k in ('trim','fill','review'))):abort(400)
+        or opts['srTone'] not in ('follow',*sr_store.TONES) or opts['sr'] not in sr_store.METHODS or any(type(opts[k]) is not bool for k in ('trim','fill','review'))):abort(400)
     with connect() as c:
         c.execute('insert or replace into reader_preference values(1,?)',(version,))
         c.execute('insert or replace into workflow values(1,?)',(json.dumps(opts),))
@@ -716,7 +941,7 @@ def upload():
             sql("update books set series=? where id=? and private=? and demo=0 and series=''",request.form.get('series','').strip()[:80],request.form['attach'],int(request.form['mode']=='nsfw'))
     paired=sum(bool(sql('select 1 from variants where member=?',i)) for i in ids)
     notices=[]
-    for row in sql('select b.id,b.title,d.info from books b join descriptions d on d.id=b.id where b.private=? and d.info like ?',int(request.form['mode']=='nsfw'),'%"conflict"%'):
+    for row in sql('select b.id,b.title,d.info from active_books b join descriptions d on d.id=b.id where b.private=? and d.info like ?',int(request.form['mode']=='nsfw'),'%"conflict"%'):
         if row['id'] in ids and json.loads(row['info']).get('conflict'):notices.append(row['title']+' · '+json.loads(row['info'])['conflict'])
     return dict(ids=ids,failed=failed,paired=paired,notices=notices)
 @route('unlock/<i>','POST')
@@ -804,6 +1029,17 @@ def session(code,closing=False):
     # Final progress can arrive just after the shelf locks. Never reopen pages on a new grant.
     if secret and not closing and (not grant or grant!=unlocked.get(secret)):abort(403)
     return src,identity,count
+def default_tone():
+    prefs=workflow_defaults()
+    tone=prefs['srTone']
+    if tone=='follow':tone=prefs['edition']
+    return tone if tone in sr_store.TONES else 'color'
+
+def requested_tone():
+    tone=request.args.get('tone')
+    if tone is not None and tone not in sr_store.TONES:abort(400)
+    return tone
+
 @route('leaf/<code>/<int:n>')
 def leaf(code,n):
     src,identity,count=session(code)
@@ -812,7 +1048,7 @@ def leaf(code,n):
         im=reader.render(src,n);im.thumbnail((180,230));return send_file(preview(im,False),mimetype='image/jpeg')
     if request.args.get('stored')=='1':
         try:
-            data=sr_store.Store(src).read(n)
+            data=sr_store.Store(src).for_reader(n,requested_tone(),default_tone())
             session(code)
             if data:return send_file(io.BytesIO(data),mimetype='image/png')
         except OSError:pass
@@ -821,7 +1057,13 @@ def leaf(code,n):
 def enhance(code,n,method):
     src,identity,count=session(code)
     if method not in ('anime','fast','balanced') or not 1<=n<=count:abort(404)
-    try:data,state=sr_page(sr_store.Store(src),n,method)
+    override=requested_tone()
+    try:
+        store=sr_store.Store(src)
+        data,state=sr_page(store,n,method)
+        # Legacy live readers without a tone query expect the colour master.
+        tone=override or store.tone(n,method) or (default_tone() if request.args.get('auto')=='1' else 'color')
+        data=sr_store.display(data,tone)
     except Exception:return {'error':'超分暂不可用'},503
     session(code)
     if not data:return '',204
@@ -835,7 +1077,7 @@ _sr_cancel=threading.Event()
 
 def sr_page(store,n,method,batch=False):
     with enrich.gpu:
-        data=store.read(n,method,prefer=True)
+        data=store.read(n,method,prefer=True) if page_cached(store,n,method) else None
         if data:return data,'hit'
         if not store.valid():raise OSError()
         data=enrich.upscale(store.src,store.version,n,method,sessionpath)
@@ -870,27 +1112,31 @@ def sr_plan(d):
                 group=key
                 src=folder(b)/b['source']
                 if not src.is_file() or src.is_symlink():raise Problem('原稿不可用，请检查书库。')
-                selected[i]=(src,set(chapter_bounds(b)))
+                if not b['demo'] and not verified(src,b['digest']):raise Problem('原稿已变化，已停止处理。请检查源文件。')
+                selected[i]=(src,set(chapter_bounds(b))-hidden_ranges(i))
             src,bounds=selected[i]
             first,last=e['start'],e['end']
             if type(first)!=int or type(last)!=int or (first,last) not in bounds:raise Problem('章节已变更，请重新勾选。')
             bounds.remove((first,last))
             portions.append((src,first,last))
-    pages=[];stores={};proof=hashlib.sha256(method.encode())
+    tone=d.get('tone',None)
+    if 'tone' not in d:tone=default_tone()
+    if tone not in sr_store.TONES:abort(400)
+    pages=[];stores={};proof=hashlib.sha256(f'{method}:{tone}'.encode())
     for src,first,last in portions:
         if src not in stores:stores[src]=sr_store.Store(src)
         store=stores[src]
         proof.update(f'{store.version}:{first}:{last};'.encode())
         pages.extend((store,n) for n in range(first,last+1))
-    return pages,method,proof.hexdigest()
+    return pages,method,tone,proof.hexdigest()
 
 @route('sr-plan','POST')
 def sr_info():
-    pages,method,proof=sr_plan(request.json)
-    hits=sum(method in s.available(n) for s,n in pages)
-    return dict(total=len(pages),hits=hits,proof=proof,free=shutil.disk_usage(HOME).free)
+    pages,method,tone,proof=sr_plan(request.json)
+    hits=sum(method in s.available(n) and page_cached(s,n,method) for s,n in pages)
+    return dict(total=len(pages),hits=hits,tone=tone,proof=proof,free=shutil.disk_usage(HOME).free)
 
-def run_sr(pages,method):
+def run_sr(pages,method,tone):
     reason='';done=hits=large=failed=0
     try:
         for store,n in pages:
@@ -898,6 +1144,7 @@ def run_sr(pages,method):
             state='failed'
             try:
                 _,state=sr_page(store,n,method,True)
+                if state!='large':store.remember(n,method,tone)
                 if state=='hit':hits+=1
                 if state=='large':large+=1
             except BufferError:
@@ -918,12 +1165,12 @@ def run_sr(pages,method):
 def start_sr():
     with changes,_sr_lock:
         if _sr_state['active']:raise Problem('已有提前超分任务在运行。')
-        pages,method,proof=sr_plan(request.json)
+        pages,method,tone,proof=sr_plan(request.json)
         if request.json.get('proof')!=proof:raise Problem('文件或设置已改变，请重新核对。')
         _sr_cancel.clear()
         _sr_state.clear()
-        _sr_state.update(active=True,job=uid(),method=method,total=len(pages),done=0,hits=0,large=0,failed=0)
-        threading.Thread(target=run_sr,args=(pages,method),daemon=True).start()
+        _sr_state.update(active=True,job=uid(),method=method,tone=tone,total=len(pages),done=0,hits=0,large=0,failed=0)
+        threading.Thread(target=run_sr,args=(pages,method,tone),daemon=True).start()
         return dict(_sr_state)
 
 @route('sr-progress')
@@ -1005,7 +1252,11 @@ def forget(i):
     with changes:
         b=book(i)
         if b['demo'] or b['status'] in ['制作中','排队中']:raise Problem('此书暂不能移除。')
-        sql('delete from books where id=?',i);unlocked.pop(i,None)
+        with connect() as con:
+            con.execute('delete from submissions where member=?',(i,))
+            con.execute('delete from hidden_chapters where member=?',(i,))
+            con.execute('delete from books where id=?',(i,))
+        unlocked.pop(i,None)
     return dict(ok=True)
 @route('storage')
 def storage():
@@ -1222,6 +1473,7 @@ def produce(i,opts,target,reuse=None):
 def build(i):
     with changes:
         b=access(i);d=request.json
+        if hidden_ranges(i):raise Problem('请勾选目录中保留的章节制作。')
         if b['source'].endswith('.epub'):raise Problem('EPUB 可以直接打开阅读。')
         if b['status'] in ['制作中','排队中']:raise Problem('此书已在制作队列。')
         folder(b)
@@ -1231,6 +1483,19 @@ def build(i):
         sql('insert or replace into last_jobs values(?,?)',i,time.time())
         run.submit(produce,i,opts,d['target'],take_preview(d.get('previewToken')))
     return dict(ok=True)
+@route('show-file/<i>','POST')
+def show_file(i):
+    b=access(i);name=request.json.get('name')
+    if b['private'] or (b['demo'] and not name):abort(403)
+    if name:
+        record=next((f for f in visible_exports(b) if f['name']==name and f.get('digest')==request.json.get('digest')),None)
+        if not record:raise Problem('成品已变化，请刷新后重试。')
+        asset=output_asset(b,record)
+    else:asset=folder(b)/b['source']
+    if isinstance(asset,vault.Asset):raise Problem('加密文件只能在墨架内查看。')
+    if not asset.is_file() or asset.is_symlink():raise Problem('文件不可用，请检查磁盘连接。')
+    return dict(path=str(asset))
+
 @route('output/<i>/<int:n>')
 def output(i,n):
     b=access(i);records=visible_exports(b)
@@ -1347,13 +1612,49 @@ def chapter_bounds(b):
     starts=[x['page'] for x in toc] or [1]
     return list(zip(starts,[n-1 for n in starts[1:]]+[b['pages']]))
 
+def destination_key(address):
+    return hashlib.sha256(address.strip().casefold().encode()).hexdigest()
+
+def save_submissions(address,rows,partial=False):
+    # Store only accepted mail, never the address, subject, title or file path.
+    stamp=time.time_ns()//1000000
+    dest=destination_key(address)
+    with connect() as con:
+        for row in rows:
+            con.execute('''insert into submissions values(?,?,?,?,?,?)
+                on conflict(recipient_key,member,first_page,last_page)
+                do update set stamp=excluded.stamp,partial=excluded.partial
+                where excluded.partial=0 or submissions.partial=1''',
+                (dest,row['id'],row['start'],row['end'],stamp,int(partial)))
+
+def repeat_warning(data,address):
+    # Resolve linked editions at check time, so unlinking two files takes effect immediately.
+    dest=destination_key(address)
+    variants={v['member']:v['groupid'] for v in sql('select * from variants')}
+    def identity(i,a,z):return (variants.get(i,i),a,z)
+    history={}
+    for row in sql('select * from submissions where recipient_key=?',dest):
+        k=identity(row['member'],row['first_page'],row['last_page'])
+        history[k]=max(history.get(k,(False,0)),(not row['partial'],row['stamp']))
+    matches=[];selection=[]
+    for idx,row in enumerate(data['chapters']):
+        key=identity(row['id'],row['start'],row['end'])
+        selection.append(key)
+        if key in history:
+            complete,stamp=history[key]
+            matches.append(dict(index=idx,stamp=stamp,partial=not complete))
+    if matches:
+        proof=hashlib.sha256(json.dumps([dest,selection,matches]).encode()).hexdigest()
+        if data.get('repeatProof')!=proof:
+            return dict(ok=False,repeats=matches,proof=proof)
+
 def direct_options(d):
     rows=d.get('chapters')
     if not isinstance(rows,list) or not rows:raise Problem('请先勾选章节。')
     first_book=book(rows[0]['id'])
     group=[first_book]
     if first_book['series']:
-        group=[b for b in sql('select * from books where private=? and demo=0',first_book['private'])
+        group=[b for b in sql('select * from active_books where private=? and demo=0',first_book['private'])
                if b['series'].casefold().strip()==first_book['series'].casefold().strip()]
     group={b['id']:b for b in group if not b['demo']}
     variants={v['member']:v['groupid'] for v in sql('select * from variants')}
@@ -1362,7 +1663,7 @@ def direct_options(d):
     for row in rows:
         i,a,z=row['id'],row['start'],row['end']
         if i not in group or type(a)!=int or type(z)!=int:raise Problem('请选择同一作品中的章节。')
-        if i not in bounds:bounds[i]=set(chapter_bounds(group[i]))
+        if i not in bounds:bounds[i]=set(chapter_bounds(group[i]))-hidden_ranges(i)
         k=identity(i,a,z)
         if (a,z) not in bounds[i] or k in wanted:raise Problem('章节有变化，请重新选择。')
         wanted[k]=group[i]['pages']
@@ -1372,7 +1673,8 @@ def direct_options(d):
             matched={k:rg for k,rg in coverage if k in wanted}
             if not matched or (b['status'] in ('排队中','制作中') and not d.get('reading')):return
             try:
-                src,_=direct_asset(b,name)
+                src,digest=direct_asset(b,name)
+                if not verified(src,digest):return
                 size=src.stat().st_size
             except (OSError,Problem,ValueError):return
             pool.append((i,name,size,total,matched))
@@ -1400,6 +1702,7 @@ def direct_options(d):
             add(exports,f['name'],coverage,f['pages'])
     created={(i,f['name']):f.get('created',0) for i,b in group.items() for f in json.loads(b['exports'])}
     exports.sort(key=lambda item:created.get(item[:2],0),reverse=True)
+    positions={k:n for n,k in enumerate(wanted)}
     choices=[]
     for pool in (exports+originals,originals+exports):
         left=set(wanted);entries=[]
@@ -1412,7 +1715,7 @@ def direct_options(d):
                 try:
                     if not reader.info(direct_asset(group[i],name)[0])[1]:continue
                 except Exception:continue
-            entries.append((list(wanted).index(keys[0]),dict(id=i,filename=name,size=size,ranges=[] if complete else [list(r) for r in ranges])))
+            entries.append((positions[keys[0]],dict(id=i,filename=name,size=size,ranges=[] if complete else [list(r) for r in ranges],indexes=[positions[k] for k in keys])))
             left.difference_update(keys)
             if not left:break
         result=[e for _,e in sorted(entries,key=lambda x:x[0])]
@@ -1421,7 +1724,18 @@ def direct_options(d):
 
 @route('direct-options','POST')
 def available_direct():
-    return dict(choices=direct_options(request.json))
+    data=request.json
+    choices=direct_options(data)
+    if not data.get('probe'):return dict(choices=choices)
+    valid=True
+    for i in dict.fromkeys(row['id'] for row in data['chapters']):
+        b=book(i)
+        try:
+            if b['status'] in ('排队中','制作中') or not verified(folder(b)/b['source'],b['digest']):
+                valid=False;break
+        except (OSError,Problem):
+            valid=False;break
+    return dict(choices=choices,sourceReady=valid)
 
 def direct_plan(d):
     entries=d.get('entries')
@@ -1466,8 +1780,9 @@ def deliver_existing(ids,plan):
                 if h.hexdigest()!=item['digest'] or digest!=item['digest']:raise Problem('EPUB 内容与书库记录不符，已停止发送。')
                 parts=original_volumes(snapshot,tmp,stem,plan['limit']*1000000,progress,item['ranges'])
                 if len(parts)!=item['count'] or (parts[0]!=snapshot)!=item['repack']:raise Problem('分册数量已变更，请重新确认。')
-                queue.extend((i,f) for f in parts)
-            for n,(i,f) in enumerate(queue,1):
+                rows=[plan['chapters'][j] for j in item['indexes']]
+                queue.extend((f,rows,j==len(parts)) for j,f in enumerate(parts,1))
+            for n,(f,rows,complete) in enumerate(queue,1):
                 account=recipient()
                 if any(account.get(k)!=plan[k] for k in ('sender','address','limit')):raise Problem('发件或收件配置已更改，请重新确认。')
                 progress(f'发送第 {n}/{len(queue)} 册 · 已提交 {done} 册')
@@ -1475,6 +1790,7 @@ def deliver_existing(ids,plan):
                 except Exception:receipt='提交结果未知，请先核对已发送邮件。'
                 if not receipt.startswith('发件服务器已接受邮件'):raise Problem(receipt)
                 done+=1
+                save_submissions(plan['address'],rows,partial=not complete)
             job_state(ids,'已完成',f'发件服务器已接受 {done} 册 · Kindle 入库待确认')
     except Exception as e:
         msg=str(e) if isinstance(e,Problem) else '请检查 EPUB、可用空间及书库连接。'
@@ -1488,7 +1804,10 @@ def direct_send():
         if not plan.get('address') or not plan.get('sender') or data.get('approved')!=plan:
             raise Problem('发送信息已变化，请重新确认。')
         if data.get('autoArchive'):raise Problem('自动归档已暂停，请重新确认发送。')
-        ids=list(dict.fromkeys(p['id'] for p in plan['plans']))
+        warning=repeat_warning(data,plan['address'])
+        if warning:return warning
+        ids=list(dict.fromkeys(p['id'] for p in plan['plans']+plan['chapters']))
+        if any(book(i)['status'] in ('制作中','排队中') for i in ids):raise Problem('这本书已在队列中。')
         job_state(ids,'排队中','等待发送 EPUB')
         run.submit(deliver_existing,ids,plan)
     return dict(ok=True)
@@ -1542,6 +1861,7 @@ def make_collection(items,opts,target,title,mail,reuse=None):
             if mail:
                 # Only submit the checked temporary files, never a copy that could change on a sync drive.
                 send=parts or [master]
+                rows=[dict(id=b['id'],start=a,end=z) for b,a,z,*_ in items]
                 for n,f in enumerate(send,1):
                     progress(f'发送第 {n}/{len(send)} 册 · 已提交 {n-1} 册')
                     try:receipt=kindle_mail.deliver(f,lambda msg:None,mail)
@@ -1549,6 +1869,7 @@ def make_collection(items,opts,target,title,mail,reuse=None):
                     if not receipt.startswith('发件服务器已接受邮件'):
                         job_state(ids,'发送未完成',f'成品已保存 · 已提交 {n-1}/{len(send)} 册 · '+receipt)
                         return
+                    save_submissions(mail,rows,partial=n<len(send))
                 result=f'发件服务器已接受 {len(send)} 册 · Kindle 入库待确认'
             job_state(ids,'已完成',result)
     except Exception as e:
@@ -1588,7 +1909,9 @@ def collection():
                 meta=sql('select info from descriptions where id=?',i)
                 toc=shared_toc(b,json.loads(meta[0]['info'])) if meta else []
                 starts=[x['page'] for x in toc] if len(toc)>1 else [1]
-                cache[i]=(b,dict(zip(starts,[n-1 for n in starts[1:]]+[b['pages']])))
+                if not b['demo'] and not verified(src,b['digest']):raise Problem('原稿已变化，已停止处理。请检查源文件。')
+                excluded=hidden_ranges(i)
+                cache[i]=(b,{a:z for a,z in zip(starts,[n-1 for n in starts[1:]]+[b['pages']]) if (a,z) not in excluded})
             b,ranges=cache[i]
             start,end=entry['start'],entry['end']
             if start not in ranges or ranges[start]!=end:raise Problem('目录已发生变化，请重新选择。')
@@ -1597,6 +1920,9 @@ def collection():
             seen.add(identity)
             items.append((b,start,end,check_name(entry['label']),page_marks(entry.get('marks'),end-start+1,opts)))
         title=check_name(d['title'])
+        if mail:
+            warning=repeat_warning(d,mail)
+            if warning:return warning
         job_state(cache.keys(),'排队中',f'已选 {len(items)} 话 · 等待制作')
         run.submit(make_collection,items,opts,d['target'],title,mail,take_preview(d.get('previewToken')))
     return dict(ok=True)

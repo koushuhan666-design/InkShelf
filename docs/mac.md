@@ -16,7 +16,7 @@ uv python install 3.12.14 --no-bin
 python3.12 scripts/bundle_mac.py "$UV_PYTHON_INSTALL_DIR/cpython-3.12.14-macos-aarch64-none"
 bash scripts/test.sh
 uv run --python 3.12 --with dmgbuild==2.0.0 scripts/dmg.py
-hdiutil verify build/InkShelf-Kindle-2.1.12-arm64.dmg
+hdiutil verify build/InkShelf-Kindle-2.1.16-arm64.dmg
 ```
 
 ## 对应源码及第三方组件

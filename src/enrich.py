@@ -186,7 +186,7 @@ def reading_style(src,title):
 def catalogue(query,private=False):
     import requests
     r=requests.post('https://api.bgm.tv/v0/search/subjects',params={'limit':16},
-        headers={'User-Agent':'InkShelf/2.1.12 (local manga catalogue)'},
+        headers={'User-Agent':'InkShelf/2.1.16 (local manga catalogue)'},
         json={'keyword':query,'filter':{'type':[1],**({} if private else {'nsfw':False})}},
         timeout=(4,10),allow_redirects=False)
     r.raise_for_status()

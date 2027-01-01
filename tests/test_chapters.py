@@ -62,8 +62,34 @@ with patch.object(t.kindle_mail,'settings',return_value=dict(recipient='test@exa
     assert not req([(a,3,4)])['entries'][0]['filename']
     assert len(call('direct-options',third)['choices'])==2
     out=t.dest(r)/f['filename'];expected=hashes(out.read_bytes())[2:]
-    call('direct-send',dict(third,approved=call('direct-info',third)))
+    again=dict(third,approved=call('direct-info',third))
+    notice=call('direct-send',again)
+    assert not notice['ok'] and len(notice['repeats'])==1 and smtp.call_count==2
+    assert call('direct-send',dict(again,repeatProof=notice['proof']))['ok']
     assert wait(a)['status']=='已完成' and seen[-1]==expected
     out.unlink()
     assert not req([(a,5,6)])['entries'][0]['filename']
     print('Real production mapping, missing output fallback, source choice and exact chapter resend passed')
+
+    # Combine a new chapter with one that was delivered previously.
+    mixed=req([(a,3,4),(a,5,6)])
+    job=dict(mixed,approved=call('direct-info',mixed))
+    notice=call('direct-send',dict(job,repeatProof=notice['proof']))
+    assert not notice['ok'] and [r['index'] for r in notice['repeats']]==[1]
+    assert smtp.call_count==3 and not t.busy()['busy']
+    make_job=dict(chapters=[dict(r,label='测试') for r in mixed['chapters']],edition='C',target='mail',mode='ltr',layout='auto',pair='off',trim=False,fill=True,quality=95,title='再次制作',send=True,recipient='test@example.invalid',sender='from@example.invalid')
+    check=call('collection',make_job)
+    assert check['repeats']==notice['repeats'] and not t.busy()['busy']
+    assert call('collection',dict(make_job,repeatProof=check['proof']))['ok']
+    result=wait(a)
+    assert result['status']=='已完成' and smtp.call_count==4,result['progress']
+    assert len(call('collection',make_job)['repeats'])==2
+    assert not t.repeat_warning(job,'someone@example.invalid')
+    assert len(t.repeat_warning(job,'TEST@example.invalid')['repeats'])==2
+    assert all('example.invalid' not in str(r) for r in t.sql('select * from submissions'))
+    with patch.object(t.kindle_mail,'settings',return_value=dict(recipient='second@example.invalid',sender='from@example.invalid')):
+        smtp.side_effect=['发件服务器已接受邮件','失败']
+        assert call('direct-send',dict(x,approved=call('direct-info',x)))['ok']
+        assert wait(a)['status']=='发送未完成'
+        assert [r['index'] for r in t.repeat_warning(x,'second@example.invalid')['repeats']]==[0,1]
+    print('Duplicate guard across both send paths, partial overlap, recipient isolation, proof and failure passed')
