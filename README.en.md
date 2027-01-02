@@ -6,12 +6,16 @@
 
 Read local PDF, ZIP, CBZ and EPUB files on Mac or Windows. Group volumes under one cover, choose chapters and build an EPUB with a table of contents. You can also send an existing EPUB directly to Kindle. The app interface is in Simplified Chinese.
 
-## Download 2.1.17
+## Downloads
+
+**Windows 2.1.29 preview** · Choose an install folder, uninstall from Windows Settings and import private books with the file picker. The unsigned installer still needs on-device testing. [Windows guide](https://github.com/zelda-666/InkShelf/blob/v2.1.29-windows.1/windows/README.md).
+
+**Windows preview** · [Workbench](https://github.com/zelda-666/InkShelf/blob/windows-preview/docs/images/InkShelf-workbench.png) · [Production queue](https://github.com/zelda-666/InkShelf/blob/windows-preview/docs/images/InkShelf-queue.png)
 
 | Platform | Installer | Notes and SHA-256 |
 | --- | --- | --- |
-| Apple silicon · macOS 15 or later | **[Download DMG](../../releases/download/v2.1.17-mac.1/InkShelf-Kindle-2.1.17-arm64.dmg)** | [Mac release](../../releases/tag/v2.1.17-mac.1) |
-| Windows 10 22H2 or Windows 11 · x64 | **[Download EXE](../../releases/download/v2.1.17-windows.1/InkShelf-Setup-x64.exe)** | [Windows preview](../../releases/tag/v2.1.17-windows.1) |
+| Apple silicon · macOS 15 or later | **[Mac 2.1.17 DMG](../../releases/download/v2.1.17-mac.1/InkShelf-Kindle-2.1.17-arm64.dmg)** | [Mac release](../../releases/tag/v2.1.17-mac.1) |
+| Windows 10 22H2 or Windows 11 · x64 | **[Windows 2.1.29 EXE](../../releases/download/v2.1.29-windows.1/InkShelf-Kindle-2.1.29-Windows-x64-preview.exe)** | [Windows preview](../../releases/tag/v2.1.29-windows.1) |
 
 - **Mac** — Open the DMG and drag InkShelf to Applications. The package includes Python, Node and Java. It uses an ad hoc signature and has no Apple notarization.
 - **Windows** — Close InkShelf before upgrading. The installer runs a self-test. This preview is unsigned. See [requirements and migration instructions](../../blob/windows-preview/windows/README.md).

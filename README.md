@@ -6,12 +6,16 @@
 
 墨架（InkShelf）是一款本地漫画阅读器。可以直接打开 PDF、ZIP、CBZ 和 EPUB，也可以把多卷漫画放到同一个封面下，勾选想看的章节，制作成带目录的 EPUB 发送到 Kindle。已有 EPUB 可以直接发送。
 
-## 下载 2.1.17
+## 下载
+
+**Windows 2.1.29 预览版** 可选择安装目录，自带卸载程序，修正了点「＋」选文件时意外退出秘密书架的问题。安装包未签名，仍待 Windows 实机复测。[安装与卸载](https://github.com/zelda-666/InkShelf/blob/v2.1.29-windows.1/windows/README.md)
+
+**Windows 新版界面**　[制作工作台](https://github.com/zelda-666/InkShelf/blob/windows-preview/docs/images/InkShelf-workbench.png) · [制作队列](https://github.com/zelda-666/InkShelf/blob/windows-preview/docs/images/InkShelf-queue.png) · [发送方式](https://github.com/zelda-666/InkShelf/blob/windows-preview/docs/images/InkShelf-send.png)
 
 | 平台 | 安装包 | 版本说明与 SHA-256 |
 | --- | --- | --- |
-| macOS 15 及以上 · Apple 芯片 | **[下载 Mac 版（DMG）](../../releases/download/v2.1.17-mac.1/InkShelf-Kindle-2.1.17-arm64.dmg)** | [正式版](../../releases/tag/v2.1.17-mac.1) |
-| Windows 10 22H2 或 Windows 11 · x64 | **[下载 Windows 版（EXE）](../../releases/download/v2.1.17-windows.1/InkShelf-Setup-x64.exe)** | [预览版](../../releases/tag/v2.1.17-windows.1) |
+| macOS 15 及以上 · Apple 芯片 | **[Mac 2.1.17（DMG）](../../releases/download/v2.1.17-mac.1/InkShelf-Kindle-2.1.17-arm64.dmg)** | [正式版](../../releases/tag/v2.1.17-mac.1) |
+| Windows 10 22H2 或 Windows 11 · x64 | **[Windows 2.1.29（EXE）](../../releases/download/v2.1.29-windows.1/InkShelf-Kindle-2.1.29-Windows-x64-preview.exe)** | [预览版](../../releases/tag/v2.1.29-windows.1) |
 
 - **Mac**　打开 DMG，把墨架拖入「应用程序」，推出磁盘映像后启动。已内置 Python、Node 和 Java。
 - **Windows**　退出旧版后运行安装程序，按提示完成自检。需要 .NET Framework 4.8、WebView2 和 Visual C++ x64 运行库。[安装与书库迁移](../../blob/windows-preview/windows/README.md)

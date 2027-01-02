@@ -2,6 +2,10 @@
 
 [返回首页](../README.md) · [隐私与恢复](../PRIVACY.md)
 
+## Windows 2.1.29 预览版
+
+运行完整安装包，点「浏览」选择安装目录。点「加入书架」选择文件后核对目标书架。卸载可用系统「已安装的应用」或安装目录下的 Uninstall.exe，保留书库和密钥。[Windows 安装说明](https://github.com/zelda-666/InkShelf/blob/v2.1.29-windows.1/windows/README.md) · [Windows 使用手册](https://github.com/zelda-666/InkShelf/blob/v2.1.29-windows.1/docs/guide.md)
+
 ## 导入图片或图片文件夹
 
 - 散图可在「加入书架」里多选，或直接拖入书架。一次选中的散图默认合为一章。支持 JPG、JPEG、PNG、WebP、BMP、GIF、TIF 和 TIFF。动态图和多页图片按首帧阅读。
