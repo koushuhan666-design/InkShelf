@@ -57,3 +57,8 @@ reading-sr/
 *.webp
 *.heic
 *.tiff
+!docs/images/InkShelf-workbench.png
+!docs/images/InkShelf.png
+!docs/images/InkShelf-chapters.png
+!docs/images/InkShelf-queue.png
+!docs/images/InkShelf-send.png

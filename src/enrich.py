@@ -103,6 +103,9 @@ def chapters(info,count):
 gpu=threading.Lock()
 @lru_cache(maxsize=6)
 def upscale(src,stamp,n,method,scratch=None):
+    if method=='cugan':
+        import cugan
+        return cugan.upscale(src,n)
     im=reader.render(src,n)
     if im.width*im.height>12000000 or max(im.size)>11000:return None
     if im.width*im.height>4500000 or max(im.size)>6500:
@@ -188,7 +191,7 @@ def reading_style(src,title):
 def catalogue(query,private=False):
     import requests
     r=requests.post('https://api.bgm.tv/v0/search/subjects',params={'limit':16},
-        headers={'User-Agent':'InkShelf/2.1.17 (local manga catalogue)'},
+        headers={'User-Agent':'InkShelf/2.1.29 (local manga catalogue)'},
         json={'keyword':query,'filter':{'type':[1],**({} if private else {'nsfw':False})}},
         timeout=(4,10),allow_redirects=False)
     r.raise_for_status()

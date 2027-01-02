@@ -20,8 +20,7 @@ internal sealed class InkShelf : Form {
     Process server;
     string address, profile;
     bool closing, picking, full, checking;
-    FormWindowState saved;
-    Rectangle previous;
+    Form comicWindow;
     [STAThread] static void Main(){
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -37,7 +36,9 @@ internal sealed class InkShelf : Form {
         Controls.Add(web);
         Controls.Add(state);
         Shown+=Start;
-        Deactivate+=(s,e)=>{ if(!picking) Call("hidePrivate"); };
+        // WebView2 owns HTML file dialogs, so our native "picking" flag is not set.
+        Deactivate+=(s,e)=>{ if(!picking&&!full) Call("inkWindowFocus",false); };
+        Activated+=(s,e)=>{ if(!full) Call("inkWindowFocus",true); };
         FormClosing+=CheckJobs;
         FormClosed+=(s,e)=>{
             closing=true;
@@ -123,6 +124,15 @@ internal sealed class InkShelf : Form {
                     using(var f=new FolderBrowserDialog{Description="选择漫画存储位置，可使用映射盘或同步目录",ShowNewFolderButton=true})
                         if(f.ShowDialog(this)==DialogResult.OK)Call("receiveFolder",f.SelectedPath);
                     break;
+                case "webUpload":
+                    var copyPath=req.value;
+                    if(String.IsNullOrEmpty(copyPath)||!Path.IsPathRooted(copyPath)||copyPath.Contains("\"")||
+                        !copyPath.EndsWith(".epub",StringComparison.OrdinalIgnoreCase)||!File.Exists(copyPath)||
+                        !Path.GetFileName(Path.GetDirectoryName(copyPath)).StartsWith("ink-web-",StringComparison.Ordinal))break;
+                    Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),
+                        "/select,\""+Path.GetFullPath(copyPath)+"\""){UseShellExecute=false});
+                    Process.Start(new ProcessStartInfo("https://www.amazon.com/sendtokindle"){UseShellExecute=true});
+                    break;
                 case "reveal":
                     var p=req.value;
                     if(!string.IsNullOrEmpty(p)&&p.IndexOf('"')<0&&Path.IsPathRooted(p)&&
@@ -142,12 +152,18 @@ internal sealed class InkShelf : Form {
         if(full==on)return;
         full=on;
         if(on){
-            var bounds=Screen.FromControl(this).Bounds;
-            saved=WindowState; WindowState=FormWindowState.Normal; previous=Bounds;
-            FormBorderStyle=FormBorderStyle.None; Bounds=bounds;
+            comicWindow=new Form { FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.Manual,
+                Bounds=Screen.FromControl(this).Bounds,ShowInTaskbar=false,BackColor=Color.Black,KeyPreview=true };
+            comicWindow.FormClosing+=(s,e)=>{if(full&&!closing){e.Cancel=true;BeginInvoke(new Action(()=>Toggle(false)));}};
+            comicWindow.Deactivate+=(s,e)=>{if(full&&!picking)Call("hidePrivate");};
+            comicWindow.Controls.Add(web);
+            comicWindow.Show(this);
         }else{
-            FormBorderStyle=FormBorderStyle.Sizable;Bounds=previous;WindowState=saved;
+            Controls.Add(web);web.BringToFront();
+            comicWindow.Close();comicWindow.Dispose();comicWindow=null;
+            Activate();
         }
+        web.Focus();
         Call("screenChanged",on);
     }
     async void CheckJobs(object sender,FormClosingEventArgs e){

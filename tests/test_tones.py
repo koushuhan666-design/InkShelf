@@ -18,7 +18,10 @@ b=next(b for b in call('books?mode=nsfw')['books'] if b['id']==i)
 assert b['info']['toc'][0]['title']=='第一章' and b['title']!='第一章'
 req=dict(chapters=[ch],method='anime',tokens={i:k})
 prefs=dict(call('books')['defaults'],version='made')
-assert prefs['srTone']=='follow' and call('sr-plan',req)['tone']=='A'
+assert prefs['srTone']=='follow' and prefs['edition']=='C' and prefs['tuning']==[3,3,5,4]
+assert call('sr-plan',req)['tone']=='color'
+call('workflow',dict(prefs,edition='A'))
+assert call('sr-plan',req)['tone']=='A'
 call('workflow',dict(prefs,edition='B'))
 assert call('sr-plan',req)['tone']=='B'
 call('workflow',dict(prefs,edition='C'))

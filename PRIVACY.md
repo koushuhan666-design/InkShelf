@@ -1,5 +1,15 @@
 # 隐私与备份 · Privacy
 
+## Windows 2.1.29 的本机安装记录
+
+安装器将程序路径、版本和卸载命令登记在当前用户的 Windows 注册表中，供系统卸载和下次安装使用。变更位置不会搬迁漫画、索引或密钥。卸载后仍会保留个人数据及其他版本。安装目录和卸载记录无需发送到网络。
+
+## Windows 2.1.28 文件选择
+
+从秘密书架或向秘密书架添加文件时，系统文件选择器使主窗口失焦后，墨架会遮住书架和导入框，暂存当前选择。返回后继续核对。系统选择器中的文件名仍由 Windows 显示。取消选取不会提交文件，关闭导入框会丢弃当前选择。直接使用 Ctrl+R 仍可退出秘密书架。
+
+本版的[制作工作台](docs/guide.md)支持修正拼页、清透预设和多版本选择。公开的 2.1.17 安装包尚未包含这些功能。新增功能尚待 Windows 桌面实测。
+
 墨架没有项目方账户、广告或内置遥测。初次打开时使用本机普通书架，更多服务由使用者按需操作。应用启动一个仅监听本机回环地址的服务，使用随机端口和会话路径。请勿分享完整网址、控制台输出或浏览器会话。
 
 ## 平台差异
@@ -30,7 +40,8 @@
 - 打开本地模型设置时，墨架会查询本机模型列表。使用局域网地址时，点「刷新列表」才会查询该地址的模型列表。此时不发送书页。默认本机端口还会通过已安装的 LM Studio 命令行工具读取模型列表和运行状态。识图时才按需启动服务、加载所选本机模型。
 - 本机回环服务可多次核对第一页。局域网 IP 使用未加密 HTTP，仅在可信网络上使用。第三方 API 通过 HTTPS 连接，密钥保存在钥匙串。切换服务或关闭识图不会删除已保存密钥。可在对应服务设置中勾选删除并保存，撤销密钥需前往服务商。
 - 启用外部服务后，普通书架可自动发送第一页。秘密书架每次发往局域网设备或云端前单独确认。请求包含第一页 JPEG、识别指令及模型参数。对方可能留存图片或收费。取消不影响此前提交的文字。请仅处理有权提供给所选服务的内容。
-- 人工核对的成品预览在本机生成。关闭预览时释放预览缓存，确认制作时可复用相同设置的图片。预览不会触发第三方识图。
+- 灰阶抽样分析、模拟和预览均在本机完成，无需联网。自定义预设名称和参数按书架分别存入本机加密索引，备份及恢复时请一并保留索引和密钥。临时预览只在当前会话复用。秘密书架工作台切换应用后会遮挡内容，未提交的设置仍暂存在内存中。切换书架的图标不提供额外密码保护。
+- 工作台预览在本机生成。关闭后释放临时预览。制作参数、拼页标记、版本范围与文件校验信息保存在本机加密索引中。邮件使用独立临时副本，作品名会出现在邮件主题、附件名和墨架成品的书名中。替换本机成品不会删除邮件和 Kindle 副本。
 - 保存发送设置会将两端地址、服务商及服务器配置写入本机 `kindle-mail.json`，授权码写入钥匙串。「清除配置」会尝试移除当前地址和相应授权码。更换账号或服务器不会自动清除旧账号的凭据。移除本机配置不会撤销服务商发放的凭据。
 - 确认发送时，所选邮箱服务商、亚马逊和收件设备会收到可读的文件及相关标题。收藏夹归档及后台重试已暂停，旧任务和浏览器配置留在本机。
 
@@ -57,3 +68,21 @@ Bangumi receives submitted text. Optional recognition sends the first page to th
 ### 重复发送提醒
 
 墨架在本机加密索引中记录收件地址的摘要、文件标识、章节页码、提交时间和分册提交状态。「移出此文件」会清除该文件的提醒记录，「删除整部作品」会保留这些记录。检查时不会查询亚马逊账号或邮箱。
+
+### 制作记录与备份
+
+制作队列和分册提交进度保存在本机加密索引中，包含章节、制作参数、版本标识和邮箱匹配摘要。等待任务的暂缓状态和新任务的结束时间也保存在加密索引中。当前页的暂停只在本次运行有效，暂停期间本机制作临时文件仍然保留。每个书架保留最近 60 条结束记录，可以手动清除。队列不保存邮箱密码、临时解锁令牌或页面图片。备份时请保留索引、密钥、原稿和成品。恢复旧备份后，请核对邮件，避免重复发送。两个书架的 Real-CUGAN 都在本机运行。它会将当前页临时解码为可读图片，放在应用本机的独立临时目录，不将这些图片放入共享书库。临时文件在单页处理完成或报错后清理，强制结束时可能留到下次启动。加密原稿、秘密书架成品和超分缓存仍以加密形式保存。使用已登录系统账户的人或有本机高权限的程序可能在制作期间访问临时内容。
+
+The encrypted local catalogue records queue plans, holds, finish times and delivery receipts. Pausing the active job lasts for this session and keeps its local working files until processing ends. Back up the catalogue, key, originals and outputs together. Review sent mail after restoring a backup. Real-CUGAN runs locally on either shelf. Temporary plaintext images are confined to the local app workspace. Normal completion and errors trigger cleanup. A forced exit may leave files until the next start. Private exports and persistent page caches remain encrypted.
+
+### 网页上传与临时文件
+
+普通和秘密书架都只在确认后在本机生成可读 EPUB，书库中的加密成品保持原样。浏览器打开 Amazon 网站后，由你选择文件和提交。使用同一系统账号的人在清理前可能读取临时文件，文件名也可能进入系统最近记录。网页和邮箱不会互相回退。墨架不会读取网站登录凭据或确认网页入库结果。
+
+上传后点「清理临时副本」。30 分钟后和正常退出时会尝试自动清理。如果强制退出或文件仍被占用，可能留到下次启动。不要备份临时目录。清理不会删除浏览器记录、自行另存的文件或已提交的副本。
+
+Web uploads require a confirmed, readable local EPUB, including for the private shelf. Choose files and submit them on Amazon yourself. Remove temporary files after uploading. The app attempts cleanup after 30 minutes and on exit. After an interruption, files may remain until the next launch. Browser history and copies outside the app are unaffected.
+
+## 2.1.26 本地画面设置
+
+灰阶优化在本机分析最多 96 页原稿，进度仅在本次分析期间保留，不发送漫画或预设。自定义预设按书架保存。设为全局默认时，只保存基础灰阶与滑杆数值，两个书架均能使用这些参数。模型选择与调色参数会随本机制作记录保存。

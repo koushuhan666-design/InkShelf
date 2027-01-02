@@ -2,7 +2,7 @@
 const rd=$('reader'),pan=$('spread'),papers=$('papers');
 let volume=null,story=null,sourceBook=null,at=1,readingStamp=0,fullScreen=false,pageGroup=0,navRev=0,activeChapter=0,changing=false;
 let prefs={},offset=0,saveTimer,scrollFrame,liveMethod='off',sheetObserver,visible=new Set(),srRun=0;
-const defaults=()=>({direction:'auto',layout:'single',fit:'contain',paper:'night',magnify:100,light:100});
+const defaults=()=>({direction:'auto',layout:'single',fit:'contain',stretchY:100,paper:'night',magnify:100,light:100});
 const methodNames={rtl:'从右向左',ltr:'从左向右',scroll:'上下滚动',vertical:'上下翻页'};
 const method=()=>prefs.direction==='auto'?(volume?.detected||'ltr'):prefs.direction;
 const scrolling=()=>method()==='scroll',vertical=()=>method()==='vertical',dual=()=>!scrolling()&&!vertical()&&prefs.layout==='double',rtl=()=>method()==='rtl';
@@ -32,10 +32,21 @@ function leafBounds(n){
  }
  return {start:1,end:volume.pages}
 }
+function spreadPage(n){return volume.spreads?.includes(physicalPage(n))}
+function spreadStart(n){
+ const first=leafBounds(n).start;
+ if(!dual()||n===first||spreadPage(n))return n;
+ let begin=first+1;
+ for(const physical of volume.spreads||[]){
+  const p=physical-(volume.base||0);
+  if(p>=begin&&p<n)begin=p+1
+ }
+ return n-(n-begin)%2
+}
 function pagesAt(n){
  if(!dual())return [n];
  const {start,end}=leafBounds(n);
- return n>start&&n<end?[n,n+1]:[n]
+ return n>start&&n<end&&!spreadPage(n)&&!spreadPage(n+1)?[n,n+1]:[n]
 }
 function episodes(){
  if(story)return story.episodes;
@@ -71,7 +82,7 @@ async function readBook(b,output='',start=0,w=null){
   await auth(b);
   const v=await api(link('read/'+b.id,b.id),{output});
   if(!output){clipSource(v,w,b,start||v.page);if(v.clipped)start=v.page}
-  v.output=!!output;if(rev===detailNonce)startReading(v,b,output?null:w,start)
+  v.output=!!output;if(output)v.editionFile=b.exports?.find(f=>f.name===output);if(rev===detailNonce)startReading(v,b,output?null:w,start)
  }finally{changing=false}
 }
 let readerVersion='made';
@@ -113,7 +124,7 @@ async function readPreferred(w,e,force=false,relative=null){
      const [first,last]=item.ranges[0]||[1,r.pages];
      if(first>=1&&last<=r.pages&&last>=first){
       const resume=r.stamp&&r.page>=first&&r.page<=last;
-      owner=b;v={...r,made:true,episodeIndex:e.index,base:first-1,pages:last-first+1,page:resume?r.page-first+1:1};
+      owner=b;v={...r,made:true,editionFile:b.exports.find(f=>f.name===item.filename),episodeIndex:e.index,base:first-1,pages:last-first+1,page:resume?r.page-first+1:1};
       if(force)start=1;
       else if(!resume)start=e.b.read>=e.start&&e.b.read<=e.end?mapPage(e.b.read,e.start,e.end,1,v.pages):1
      }
@@ -171,7 +182,7 @@ function startReading(v,b=null,w=null,start=0){
  srRun++;volume=v;story=w;sourceBook=b;
  $('versionLine').hidden=!w||!!w.demo;
  $('readerVersion').value=readerVersion;
- $('editionNote').textContent=!w||w.demo?'':v.made?'当前阅读已制作的 EPUB':readerVersion==='made'?'本章没有可用成品，正在阅读原稿':'当前阅读原稿';
+ $('editionNote').textContent=!w||w.demo?'':v.made?'当前成品 · '+(v.editionFile?editionLabel(v.editionFile):'EPUB'):readerVersion==='made'?'本章没有可用成品，正在阅读原稿':'当前阅读原稿';
  if(!swap){
   liveMethod='off';$('readerTone').value='';$('srState').textContent='';
   prefs=defaults();
@@ -189,7 +200,7 @@ function resetSurface(){
 function paint(number,frac=0){
  if(!volume)return;
  at=Math.min(volume.pages,Math.max(1,Math.floor(number)||1));
- if(dual()){const first=leafBounds(at).start;if(at>first&&(at-first)%2===0)at--}
+ if(dual())at=spreadStart(at);
  offset=frac||0;
  if(scrolling()){
   if(!papers.classList.contains('long')||papers.dataset.book!==volume.id)buildStrip();
@@ -205,17 +216,54 @@ function scrollAt(n,part=0){
  const el=papers.children[n-1];
  if(el)pan.scrollTop=el.offsetTop+el.offsetHeight*part
 }
+function fitScrollingSpread(im,box){
+ const n=+im.dataset.page;
+ if(!im.naturalWidth)return;
+ const turn=spreadPage(n)&&volume.turned?.includes(physicalPage(n))&&pan.clientWidth>=pan.clientHeight;
+ const ratio=im.naturalWidth/im.naturalHeight;
+ box.style.aspectRatio=String((turn?1/ratio:ratio)*100/(prefs.stretchY||100));
+ if(turn)Object.assign(im.style,{position:'absolute',left:'50%',top:'50%',width:(100*ratio)+'%',height:(100/ratio)+'%',transform:'translate(-50%,-50%) rotate(-90deg)'});
+ else for(const k of ['position','left','top','width','height','transform'])im.style[k]=''
+}
+function fitPage(width,height,sourceRatio){
+ const fit=prefs.fit;
+ const fixed={'4:3':4/3,'3:2':3/2,'16:9':16/9}[fit];
+ const ratio=fixed?(sourceRatio>=1?fixed:1/fixed):sourceRatio;
+ const scale=prefs.magnify/100;
+ const h=fit==='width'?width/ratio:fit==='height'?height:
+  (fit==='cover'?Math.max:Math.min)(height,width/ratio);
+ const stretch=fit==='stretch';
+ return [(stretch?width:h*ratio)*scale,(stretch?height:h)*scale*(prefs.stretchY||100)/100]
+}
 function resizePages(){
  if(!volume)return;
  const W=pan.clientWidth,H=pan.clientHeight;
+ if(!W||!H)return;
  if(scrolling()){
-  const width=Math.min(W,prefs.fit==='width'?W:prefs.fit==='height'?H*.715:808)*prefs.magnify/100;
-  papers.style.width=Math.round(width)+'px';scrollAt(at,offset);return
+  const width=Math.min(W,prefs.fit==='width'||fullScreen?W:prefs.fit==='height'?H*.715:808)*prefs.magnify/100;
+  papers.style.width=Math.round(width)+'px';
+  for(const box of visible){const im=box.querySelector('img');if(im)fitScrollingSpread(im,box)}
+  scrollAt(at,offset);return
  }
  const imgs=[...papers.querySelectorAll('img')];if(!imgs.length||imgs.some(i=>!i.naturalWidth))return;
- const w=imgs.reduce((a,im)=>a+im.naturalWidth/im.naturalHeight,0);
- const h=(prefs.fit==='width'?(W-2)/w:prefs.fit==='height'?H:Math.min(H,(W-2)/w))*prefs.magnify/100;
- for(const im of imgs){im.style.height=Math.max(1,Math.floor(h))+'px';im.style.width='auto'}
+ if(imgs.length===1&&spreadPage(at)){
+  const im=imgs[0],storedSideways=volume.turned?.includes(physicalPage(at));
+  const angle=storedSideways?(W>=H?-90:0):(W<H?90:0);
+  const ratio=im.naturalWidth/im.naturalHeight;
+  const [w,h]=fitPage(W,H,angle?1/ratio:ratio);
+  papers.style.width=w+'px';papers.style.height=h+'px';
+  papers.style.position='relative';papers.style.overflow='hidden';
+  Object.assign(im.style,{position:'absolute',left:'50%',top:'50%',height:(angle?w:h)+'px',width:(angle?h:w)+'px',transform:'translate(-50%,-50%) rotate('+angle+'deg)'})
+ }else{
+  const sum=imgs.reduce((a,im)=>a+im.naturalWidth/im.naturalHeight,0);
+  const [width,height]=fitPage(W-(imgs.length-1)*2,H,sum);
+  for(const im of imgs){
+   im.style.height=height+'px';
+   im.style.width=width*(im.naturalWidth/im.naturalHeight)/sum+'px'
+  }
+ }
+ pan.scrollLeft=Math.max(0,(pan.scrollWidth-W)/2);
+ pan.scrollTop=prefs.fit==='cover'?Math.max(0,(pan.scrollHeight-H)/2):0
 }
 new ResizeObserver(resizePages).observe(pan);
 function buildStrip(){
@@ -255,13 +303,14 @@ pan.onscroll=()=>{
  })
 };
 function loadPage(im,n){
+ im.draggable=false;
  im.alt='第 '+n+' 页';im.dataset.page=n;im.style.visibility='hidden';im.decoding='async';
  im.onload=()=>{
   if(!im.isConnected||!volume)return;
   im.onload=null;im.style.visibility='visible';
   if(scrolling()){
    const box=im.parentElement,prior=box.offsetHeight;
-   box.style.aspectRatio=im.naturalWidth+' / '+im.naturalHeight;
+   box.style.aspectRatio=im.naturalWidth+' / '+im.naturalHeight;fitScrollingSpread(im,box);
    if(n<at)pan.scrollTop+=box.offsetHeight-prior;
    else if(n===at&&offset>0)scrollAt(at,offset)
   }else{
@@ -295,7 +344,7 @@ async function enhanceVisible(){
   if(!response.ok)throw Error();
   const uri=URL.createObjectURL(await response.blob());
   try{
-   const img=new Image();img.src=uri;await img.decode();
+   const img=new Image();img.draggable=false;img.src=uri;await img.decode();
    if(job!==srRun||!im.isConnected)return;
    img.dataset.page=n;img.dataset.sr=method;img.alt=im.alt;img.style.cssText=im.style.cssText;
    im.replaceWith(img);$('srState').textContent='第 '+n+' 页 · '+({hit:'复用已保存超分',memory:'仅本次使用，保存失败',saved:'已超分并保存'}[response.headers.get('X-Ink-Cache')]||'已增强')+' · '+img.naturalWidth+' × '+img.naturalHeight
@@ -315,7 +364,13 @@ function applySettings(){
  rd.dataset.paper=prefs.paper;$('slider').dir=!scrolling()&&rtl()?'rtl':'ltr';
  $('layout').parentElement.hidden=scrolling()||vertical();
  $('direction').options[0].textContent='自动 · '+methodNames[volume.detected||'ltr'];
- $('readKind').textContent=(volume.made?'成品 EPUB':story?'原稿 '+volume.kind:volume.kind)+'  ·  '+methodNames[method()];
+ const recipe=volume.editionFile?.recipe?.options;
+ const model=recipe?modelName(recipeModel(recipe)):'';
+ const origin=volume.made||volume.output?['成品 EPUB',model].filter(Boolean).join(' · '):story?'原稿 '+volume.kind:volume.kind;
+ $('readKind').textContent=origin+'  ·  '+methodNames[method()];
+ $('stretchValue').textContent=prefs.stretchY+'%';
+ for(const opt of $('fit').options)opt.hidden=scrolling()&&!['contain','width','height'].includes(opt.value);
+ $('fit').value=scrolling()&&!['contain','width','height'].includes(prefs.fit)?'contain':prefs.fit;
  $('styleNote').textContent=(story?'这部作品':'这本书')+'会记住阅读方式和布局';
  $('track').classList.toggle('reverseTrack',rtl());
  $('prevLeaf').textContent=vertical()?'↑':rtl()?'›':'‹';
@@ -357,13 +412,14 @@ $('readerTone').onchange=$('enhancement').onchange=()=>{
  liveMethod=$('enhancement').value;srRun++;$('srState').textContent=srLabels[liveMethod]?'准备增强…':'';
  resetSurface();paint(at,offset)
 };
-for(const id of ['magnify','light','direction','layout','fit','paper']){
+$('stretchY').addEventListener('pointerdown',e=>e.currentTarget.focus({preventScroll:true}));
+for(const id of ['magnify','light','direction','layout','fit','paper','stretchY']){
  $(id).oninput=e=>{
   const val=e.target.value;
-  prefs[id]=['magnify','light'].includes(id)?Number(val):val;
+  prefs[id]=['magnify','light','stretchY'].includes(id)?Number(val):val;
   applySettings();
   if(['direction','layout'].includes(id))paint(at);
-  else{if(id==='fit'||id==='magnify')resizePages();scheduleSave()}
+  else{if(id==='fit'||id==='magnify'||id==='stretchY')resizePages();scheduleSave()}
  }
 }
 $('restore').onclick=()=>{prefs=defaults();liveMethod='off';$('readerTone').value='';srRun++;$('srState').textContent='';applySettings();resetSurface();paint(at)};
@@ -371,6 +427,18 @@ $('prevLeaf').onclick=()=>movePage(-1);$('nextLeaf').onclick=()=>movePage(1);
 $('jump').onsubmit=e=>{e.preventDefault();let n=+$('at').value;toolbar(false);paint(n)};
 $('slider').oninput=e=>$('at').value=e.target.value;
 $('slider').onchange=e=>{let n=+e.target.value;pan.focus({preventScroll:true});closePopups();paint(n)};
+// Keep native image selection off the page surface, without intercepting scrolling.
+function pageSurface(e){return !e.target.closest('button,input,select,a')}
+for(const event of ['selectstart','dragstart'])pan.addEventListener(event,e=>{
+ if(pageSurface(e))e.preventDefault()
+});
+pan.addEventListener('mousedown',e=>{
+ if(e.button!==0||!pageSurface(e))return;
+ e.preventDefault();
+ const selection=window.getSelection();
+ if(selection&&pan.contains(selection.anchorNode))selection.removeAllRanges();
+ pan.focus({preventScroll:true})
+});
 pan.onclick=e=>{
  if(e.target.closest('button'))return;
  if(!rd.classList.contains('focus'))return toolbar(false);
@@ -379,7 +447,13 @@ pan.onclick=e=>{
  if(!scrolling()&&(x<.27||x>.73))movePage((x<.27)===rtl()?1:-1);
  else toolbar(true)
 };
-window.screenChanged=on=>{fullScreen=on;$('fullScreen').textContent=on?'退出全屏':'全屏';resizePages()};
+window.screenChanged=on=>{
+ fullScreen=on;rd.classList.toggle('comicScreen',on);
+ $('fullScreen').textContent=on?'退出全屏':'漫画全屏';
+ if(on&&!rd.open){native('fullscreen','off');return}
+ if(on)toolbar(false);
+ requestAnimationFrame(resizePages)
+};
 $('fullScreen').onclick=()=>{native('fullscreen',fullScreen?'off':'on');toolbar(false)};
 $('back').onclick=()=>rd.close();
 rd.oncancel=e=>{
@@ -391,7 +465,8 @@ rd.onclose=async()=>{
  const done=saveRead(true);
  volume=story=sourceBook=null;srRun++;resetSurface();$('bookHeading').textContent=$('chapterLabel').textContent=$('readList').textContent='';closePopups();
  if(fullScreen)native('fullscreen','off');
- conceal();draw();await done;await refresh()
+ conceal();draw();await done;await refresh();
+ if(directJob&&$('directBox').open)await loadDirect()
 };
 document.addEventListener('keydown',e=>{
  if($('srBox').open||!rd.open||!volume||['INPUT','SELECT'].includes(e.target.tagName)||e.metaKey||e.altKey||e.ctrlKey)return;
@@ -424,12 +499,12 @@ pan.addEventListener('wheel',e=>{
 
 // Use the same preflight for a selection on the shelf and a page range in the reader.
 let srStopping=null,srDialog=null,srCheck=0,srTask=null,srTimerId,startingSR=false;
-const toneLabels={A:'黑',B:'透亮',color:'保留原色'};
+const toneLabels={A:'黑',B:'透亮',D:'清透',E:'深墨',color:'保留原色'};
 function defaultTone(){
  const value=workflow.srTone&&workflow.srTone!=='follow'?workflow.srTone:workflow.edition||'A';
  return toneLabels[value]?value:'color'
 }
-const srLabels={anime:'Anime4K',fast:'OpenComic 快速',balanced:'OpenComic 均衡'};
+const srLabels={cugan:'Real-CUGAN SE 2× 降噪 3',anime:'Anime4K',fast:'OpenComic 快速',balanced:'OpenComic 均衡'};
 async function prepareSR(w,list){
  if(srTask?.active)return showSRTask();
  if(!list.length)return;
@@ -455,7 +530,7 @@ function beginSR(job){
  $('srModel').disabled=!job.ready;
  $('srSummary').textContent='正在检查页面和本机空间…';
  $('srSave').disabled=true;$('srSave').textContent='开始超分';
- $('srDescription').textContent=job.output?'仅用于这份成品的阅读。重新制作会从原稿取图。':'阅读时显示所选画面。制作 EPUB 时复用超分底图，按制作版本调色。';
+ $('srDescription').textContent=job.output?'仅用于这份成品的阅读。重新制作会从原稿取图。':'阅读时显示所选画面。制作 EPUB 时可复用相同算法的底图，按画面预设调色。';
  modal('srBox')
 }
 async function planSR(){

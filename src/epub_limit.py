@@ -1,5 +1,5 @@
 """Keep fixed-layout EPUB exports under selected transport limit.
-No source modification, no sends, preserve the high quality master."""
+Only rewrite the temporary export. Split mode keeps a full master."""
 from pathlib import Path
 from PIL import Image
 from xml.sax.saxutils import escape
@@ -8,7 +8,7 @@ import engine
 
 CAPS={'web':190_000_000,'mail':34_000_000}
 LABELS={'web':'网传','mail':'邮件'}
-QUALITY=(92,90,88,85)
+
 
 def jpeg_bytes(raw,q):
     with Image.open(io.BytesIO(raw)) as image:
@@ -26,25 +26,6 @@ def rename_xml(raw,name,new_title):
     elif name=='nav.xhtml':
         t=re.sub(r'(<h1>).*?(</h1>)',lambda m:m[1]+escape(new_title)+m[2],t,count=1,flags=re.S)
     return t.encode('utf-8')
-
-def estimate(src,qualities):
-    with zipfile.ZipFile(src) as z:
-        images=[i for i in z.infolist() if re.fullmatch(r'\d+\.jpg',i.filename)]
-        if not images:return {}
-        ids=sorted(set(round(k*(len(images)-1)/max(min(11,len(images)-1),1)) for k in range(min(12,len(images)))))
-        sample=[z.read(images[i]) for i in ids];denom=sum(map(len,sample))
-        ratio={q:sum(len(jpeg_bytes(b,q)) for b in sample)/denom for q in qualities}
-        return {q:round(src.stat().st_size*r) for q,r in ratio.items()}
-
-def recompress(src,dst,q):
-    with zipfile.ZipFile(src) as zi,zipfile.ZipFile(dst,'w') as zo:
-        for item in zi.infolist():
-            raw=zi.read(item)
-            if item.filename.lower().endswith('.jpg'):
-                raw=jpeg_bytes(raw,q)
-            elif item.filename in ('book.opf','nav.xhtml'):
-                raw=rename_xml(raw,item.filename,dst.stem)
-            zo.writestr(item,raw)
 
 def describe(path):
     return [path.name,round(path.stat().st_size/1e6,2)]
@@ -73,36 +54,66 @@ def splits(out,pages,key,stem,rtl,cap,mode,log):
         log(f'{LABELS[mode]}分册 {i}/{len(chunks)} · {len(group)} 页 · {path.stat().st_size/1e6:.2f} MB · EPUBCheck通过')
     return output
 
-def prepare(out,pages,key,src,rtl,mode,quality=95,log=lambda m:None,mail_mb=34):
+def prepare(out,pages,key,src,rtl,mode,quality=95,log=lambda m:None,mail_mb=34,strategy=None):
     cap=min(CAPS[mode],mail_mb*1_000_000) if mode=="mail" else CAPS[mode]
     src=Path(src);out=Path(out)
-    if src.stat().st_size<=cap:
-        return {},None
-    log(f'成品 {src.stat().st_size/1e6:.2f} MB 超过{LABELS[mode]}安全限额 {cap/1e6:.0f} MB，保留原件')
-    # Web: keep one volume whenever mild JPEG recompression is enough. Mail: never
-    # grind a large book down to unreadable quality; split original rendered pages.
-    possible=[q for q in QUALITY if q<quality]
-    if possible and (mode=='web' or src.stat().st_size<=cap*1.6):
-        est=estimate(src,possible)
-        viable=[q for q in possible if est.get(q,10**15)<cap*.985]
-        if viable:
-            first=viable[0]
-            for q in [x for x in possible if x<=first]:
-                stem=src.stem+'-'+LABELS[mode]+f'Q{q}'
-                dst=out/(stem+'.epub')
-                created=not dst.exists()
-                if created:
-                    try:recompress(src,dst,q)
-                    except Exception:
-                        if dst.exists():dst.unlink()
-                        raise
-                dst.chmod(0o600)
-                actual=dst.stat().st_size
-                if actual<=cap:
-                    engine.validate(dst)
-                    fk=key+'epub'+('Web' if mode=='web' else 'Mail')
-                    log(f'{LABELS[mode]}限额版 · Q{q} · {actual/1e6:.2f} MB · 分辨率保持 · EPUBCheck通过')
-                    return {fk:describe(dst)},{'mode':mode,'cap':cap,'preferred':fk,'quality':q,'parts':1}
-                if created:dst.unlink()
+    if src.stat().st_size<=cap:return {},None
+    if strategy is None:strategy='compress' if mode=='web' else 'split'
+    if strategy=='compress':
+        return one_volume(src,cap,quality,log)
+    if strategy!='split':raise ValueError('无效的体积处理方式')
     result=splits(out,pages,key,src.stem,rtl,cap,mode,log)
-    return result,{'mode':mode,'cap':cap,'preferred':next(iter(result)),'quality':quality,'parts':len(result)}
+    return result,dict(mode=mode,cap=cap,parts=len(result),preferred=next(iter(result)),quality=quality)
+
+class Oversize(Exception):
+    pass
+
+def one_volume(src,cap,quality,log):
+    # All passes read the original. Keep the OPF, page geometry, spine and title.
+    with zipfile.ZipFile(src) as book:
+        images=[i for i in book.infolist() if i.filename.lower().endswith('.jpg')]
+        if not images:raise Oversize()
+        sample=[book.read(images[j]) for j in sorted({round(i*(len(images)-1)/11) for i in range(12)})]
+    def encode(raw,q,scale):
+        if scale==1:return jpeg_bytes(raw,q)
+        with Image.open(io.BytesIO(raw)) as im:
+            im.thumbnail(tuple(max(1,round(d*scale)) for d in im.size),Image.Resampling.LANCZOS)
+            buf=io.BytesIO()
+            im.save(buf,'JPEG',quality=q,optimize=True,subsampling=0,dpi=(300,300))
+            return min((buf.getvalue(),raw),key=len)
+    options=[(q,1) for q in (94,93,92,91,90,88,86,84,82,80,76,72,68) if q<quality]
+    options.extend((74,v) for v in (.9,.8,.7,.6,.5))
+    total=sum(map(len,sample))
+    guess=len(options)-1
+    for j,(q,scale) in enumerate(options):
+        if sum(len(encode(raw,q,scale)) for raw in sample)*src.stat().st_size<cap*.99*total:
+            guess=j;break
+    # Verify real bytes. When samples overestimate size, test a better quality too.
+    low,high=-1,len(options)
+    best=None
+    dst=src.with_suffix('.fit.epub')
+    try:
+        while high-low>1:
+            q,scale=options[guess]
+            log(f'压成一本 · Q{q} · 像素尺寸 {scale:.0%}')
+            with zipfile.ZipFile(src) as zi,zipfile.ZipFile(dst,'w') as zo:
+                for item in zi.infolist():
+                    raw=zi.read(item)
+                    if item.filename.lower().endswith('.jpg'):raw=encode(raw,q,scale)
+                    zo.writestr(item,raw)
+                    if zo.fp.tell()>cap:break
+            if dst.stat().st_size<=cap:
+                high=guess
+                best=src.with_suffix('.best.epub')
+                dst.replace(best)
+            else:low=guess
+            guess=(high+low)//2 if high<len(options) else min(len(options)-1,low+1+max(0,low//5))
+        if not best:raise Oversize()
+        engine.validate(best)
+        q,scale=options[high]
+        best.replace(src)
+        log(f'压成一本 · {src.stat().st_size/1e6:.2f} MB · Q{q} · EPUBCheck 通过')
+        return {},dict(parts=1,cap=cap,quality=q,scale=scale)
+    finally:
+        dst.unlink(missing_ok=True)
+        if best:best.unlink(missing_ok=True)

@@ -3,8 +3,8 @@ import os, uuid, hashlib, hmac, io, re, shutil, threading
 from pathlib import Path
 import vault
 
-METHODS=('anime','fast','balanced')
-TONES=('A','B','color')
+METHODS=('anime','fast','balanced','cugan')
+TONES=('A','B','D','E','color')
 def display(data,tone):
     # The encrypted 2x master remains neutral. Tone changes never invoke a model.
     if not data or tone=='color':return data
@@ -12,7 +12,7 @@ def display(data,tone):
     import cv2 as cv,numpy as np,v4,engine
     gray=cv.imdecode(np.frombuffer(data,np.uint8),cv.IMREAD_GRAYSCALE)
     if gray is None:raise ValueError('超分页损坏')
-    page=v4.line_tones(gray)[2 if tone=='A' else 1]
+    page=gray if tone=='E' else v4.line_tones(gray)[2 if tone=='A' else 1]
     result,_=engine.finish_tone(page,tone)
     return cv.imencode('.png',result,[cv.IMWRITE_PNG_COMPRESSION,2])[1].tobytes()
 
@@ -45,6 +45,7 @@ class Store:
     def valid(self):
         return not root.is_symlink() and not self.dir.is_symlink() and self.version==signature(self.src)
     def asset(self,n,method):
+        if method=='cugan':method='cugan-se2-n3-20220728-v1'
         return vault.Asset(self.dir,f'{n}-{method}.png')
     def available(self,n):
         if self.dir.is_symlink() or root.is_symlink():return []
@@ -102,10 +103,10 @@ class Store:
                     break
             else:return None
         return display(data,tone)
-    def gray(self,n):
+    def gray(self,n,method=None):
         import cv2 as cv,numpy as np
         try:
-            data=self.read(n)
+            data=self.read(n,method)
             if data:return cv.imdecode(np.frombuffer(data,np.uint8),cv.IMREAD_GRAYSCALE)
         except OSError:pass
         return None

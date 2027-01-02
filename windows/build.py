@@ -105,6 +105,15 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         dest=Path(tmp)
         prepare(dest)
+        inventory=out/'installed-files.txt'
+        with inventory.open('w',encoding='utf-8',newline='\n') as manifest:
+            for item in sorted(dest.rglob('*')):
+                if not item.is_file():continue
+                with item.open('rb') as stream:
+                    digest=hashlib.file_digest(stream,'sha256').hexdigest()
+                manifest.write(digest+'  '+item.relative_to(dest).as_posix()+'\n')
+        compile_exe(dest/'Uninstall.exe',['windows/Uninstall.cs','windows/InstallFiles.cs','windows/Inventory.cs'],
+                    ['-resource:'+str(inventory)+',InstalledFiles'])
         pack(dest,out/'InkShelf.zip')
-    compile_exe(out/'InkShelf-Setup-x64.exe',['windows/Setup.cs'],['-resource:'+str(out/'InkShelf.zip')+',InkShelf.zip'])
+    compile_exe(out/'InkShelf-Setup-x64.exe',['windows/Setup.cs','windows/InstallFiles.cs'],['-resource:'+str(out/'InkShelf.zip')+',InkShelf.zip'])
     print('Built',out/'InkShelf-Setup-x64.exe')

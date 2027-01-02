@@ -56,7 +56,7 @@ function groupBooks(){
    e.sent=sent[0];
    (deleted?removed:episodes).push(e)
   }
-  const outputs=items.flatMap(owner=>owner.exports.filter(f=>f.available&&f.master!==false&&!/-(?:网传|邮件)(?:-第\d+册|Q\d+)\.epub$/.test(f.name)).map(file=>({owner,file})));
+  const outputs=items.flatMap(owner=>owner.exports.filter(f=>f.available&&f.master!==false&&!/-(?:网传|邮件)(?:-第\d+册|Q\d+)\.epub$/.test(f.name)).map(file=>({owner,file}))).sort((a,b)=>(b.file.created||0)-(a.file.created||0));
   episodes.forEach((e,i)=>{
    e.index=i;
    e.outputs=outputs.filter(({owner,file})=>e.variants.some(v=>{
@@ -268,7 +268,7 @@ function drawDetail(w){
  if(hoveredCover?.el.closest('#workArt'))clearCovers();
  $('workArt').replaceChildren(artFor(b,w.name,true));
  $('author').textContent=w.author?'作者　'+w.author:'';$('author').hidden=!w.author;
- $('facts').replaceChildren(...[w.countText,...(madeLabel(w)?[madeLabel(w)]:[]),eps.reduce((n,e)=>n+e.end-e.start+1,0)+' 页',[...new Set(w.books.map(x=>x.format))].join(' / '),w.private?'秘密书架':'普通书架'].map(t=>node('span','badge',t)));
+ $('facts').replaceChildren(...[w.countText,...(madeLabel(w)?[madeLabel(w)]:[]),eps.reduce((n,e)=>n+e.end-e.start+1,0)+' 页',[...new Set(w.books.map(x=>x.format))].join(' / ')].map(t=>node('span','badge',t)));
  $('summary').textContent=w.summary;$('summary').hidden=!w.summary;
  const ep=w.resume;
  $('resume').hidden=!ep;
@@ -443,6 +443,7 @@ function chapterActions(e,trigger){
   quick.style.top=Math.max(8,r.bottom+h+12<=innerHeight?r.bottom+4:r.top-h-4)+'px';
   quick.querySelector('button:enabled')?.focus({preventScroll:true})
  };
+ if(e.made)add('修改拼页',()=>prepareCollection([e],false,true),blocked||!sourceReady(e.b));
  add('重命名',()=>renameInline(e,trigger),blocked).id='renameChapter';
  const output=e.outputs.find(({owner,file})=>!owner.sealed&&!owner.private&&!file.sealed);
  if(!e.b.private&&(output||!e.b.sealed)){
@@ -517,9 +518,7 @@ $('saveMeta').onclick=async()=>{
 const chosenEpisodes=new Set();
 const episodeKey=e=>e.b.variant+'-'+e.start+'-'+e.end;
 const selectedChapters=w=>w.episodes.filter(e=>chosenEpisodes.has(episodeKey(e)));
-const makeForm=$('options').cloneNode(true);
-makeForm.id='collectionOptions';
-$('collectionSettings').append(makeForm);
+const makeForm=$('printOptions');
 let converting=false,pendingCollection=null;
 const workflowForm=$('workflowForm');
 for(const [name,id] of Object.entries({version:'readerVersion',direction:'direction',spread:'layout',sr:'srModel',srTone:'srTone'})){
@@ -538,14 +537,39 @@ function applyBuildDefaults(form,values=workflow){
   else el.value=values[el.name]
  }
 }
-$('openWorkflow').onclick=()=>{
- applyBuildDefaults(workflowForm,{...workflow,version:readerVersion});
- modal('workflowBox');workflowForm.querySelector('.workflowFields').scrollTop=0
+const defaultChoice=workflowForm.querySelector('.pictureChoice');
+let defaultTuning,defaultSaved=[];
+function paintWorkflow(){
+ paintChoices(defaultChoice,defaultTuning,defaultSaved)
+}
+defaultChoice.onchange=()=>{
+ const preset=[...toneDefaults,...defaultSaved][+defaultChoice.value];
+ if(!preset)return;
+ defaultTuning=[...preset.tuning];
+ workflowForm.elements.autoTone.checked=false;
+ paintChoices(defaultChoice,defaultTuning,defaultSaved,+defaultChoice.value)
 };
-$('resetWorkflow').onclick=()=>workflowForm.reset();
+workflowForm.elements.edition.onchange=()=>{
+ workflowForm.elements.autoTone.checked=false;
+ paintToneSummary(workflowForm,defaultTuning)
+};
+$('openWorkflow').onclick=async()=>{
+ applyBuildDefaults(workflowForm,{...workflow,version:readerVersion});
+ defaultTuning=[...(workflow.tuning||[0,0,0,0])];defaultSaved=[];paintWorkflow();
+ modal('workflowBox');workflowForm.querySelector('.workflowFields').scrollTop=0;
+ const shelf=mode;
+ try{
+  const {items}=await api('tone-presets',{action:'list',shelf});
+  if($('workflowBox').open&&shelf===mode){defaultSaved=items;paintWorkflow()}
+ }catch(e){if($('workflowBox').open)notify(e.message)}
+};
+$('workflowBox').addEventListener('close',()=>{defaultSaved=[];defaultChoice.replaceChildren()});
+$('resetWorkflow').onclick=()=>{
+ workflowForm.reset();workflowForm.elements.edition.value='C';defaultTuning=[3,3,5,4];paintWorkflow()
+};
 workflowForm.onsubmit=async ev=>{
  ev.preventDefault();
- const data=Object.fromEntries(new FormData(workflowForm));
+ const data=Object.fromEntries(new FormData(workflowForm));data.tuning=defaultTuning;
  for(const el of workflowForm.querySelectorAll('input[type="checkbox"]'))data[el.name]=el.checked;
  data.quality=+data.quality;
  const v=await api('workflow',data);
@@ -560,11 +584,11 @@ function syncChoice(w){
  $('selectionHint').textContent=n?'':'点章节名阅读，勾选后可超分、制作或发送。';
  const checking=!w.demo&&n>0,missing=checking||list.some(e=>!sourceReady(e.b));
  if(!w.episodes.length)$('selectionHint').textContent='目录为空，可在「已删除章节」恢复。';
- const blocked=converting||w.books.some(busy);
+ const blocked=converting;
  $('srPicked').disabled=!n||missing||blocked||!!srTask?.active;
- $('makePicked').disabled=!n||missing||blocked;
+ $('quickBuild').disabled=$('makePicked').disabled=!n||missing||blocked;
  $('sendPicked').disabled=!n||missing||blocked||!!w.demo;
- $('makePicked').textContent=n&&list.every(e=>e.made)?'重新制作 EPUB':'制作 EPUB';
+ $('quickBuild').title=(workflow.autoTone?'自动优化灰阶':'使用默认设置')+'，跳过工作台，另存 EPUB，不发送';
  if(n)$('selectionHint').textContent=blocked?'正在处理，请稍后再试。':w.demo?'样书可试读和制作，不能发送。':'正在核对原稿与 EPUB…';
  checkDirect(w,list)
 }
@@ -574,13 +598,71 @@ $('allChapters').onchange=()=>{
  if(checked)for(const e of w.episodes)chosenEpisodes.add(episodeKey(e));
  drawDetail(w)
 };
+$('quickBuild').onclick=()=>prepareCollection(selectedChapters(activeWork()),false,false,true);
 $('makePicked').onclick=()=>prepareCollection(selectedChapters(activeWork()),false);
-$('sendPicked').onclick=()=>prepareCollection(selectedChapters(activeWork()),true);
+function chooseChannel(build,run){
+ const box=$('sendChannel'),scope=mode,work=workId,stamp=rev;
+ if(box.open)return;
+ $('channelTitle').textContent=build?'制作并发送':'直接发送';
+ $('channelWebHint').textContent=build?'制作 190 MB 以内的 EPUB，完成后在队列打开官网。':'保留现有 EPUB，选择部分章节时仅重新封装。';
+ $('channelMailHint').textContent=build?'按邮件限额制作，确认后自动发送。':'超过邮件限额会分册，每册一封。发送前可核对。';
+ const pick=channel=>{
+  box.close();
+  if(mode===scope&&work===workId&&rev===stamp)run(channel)
+ };
+ $('chooseWeb').onclick=()=>pick('web');
+ $('chooseMail').onclick=()=>pick('mail');
+ box.onclose=()=>{if(!box.open)$('chooseWeb').onclick=$('chooseMail').onclick=null};
+ modal('sendChannel')
+}
+let webBusy=false,webToken=null;
+async function syncWeb(){
+ if(webBusy)return;
+ const r=await api('web-status');
+ if(webBusy)return;
+ webToken=r.tokens[0]||null;$('webNotice').hidden=!webToken
+}
+$('webClean').onclick=async()=>{
+ if(!webToken||webBusy)return;
+ const token=webToken;
+ if(!confirm('请先确认网页已读完文件。现在清理本机临时副本？书库成品不受影响。'))return;
+ await api('web-clean',{token});await syncWeb()
+};
+async function webHandoff(data,valid,close){
+ if(webBusy)return;
+ if(webToken)throw Error('请先关闭窗口，清理上一批临时副本。');
+ webBusy=true;
+ try{
+  const r=await api('web-copy',{...data,approved:true,mode,channel:'web'});
+  webToken=r.token;$('webNotice').hidden=false;
+  if(!valid()){
+   await api('web-clean',{token:r.token});return
+  }
+  close();
+  native('webUpload',r.path)
+ }finally{webBusy=false;syncWeb().catch(()=>{})}
+}
+syncWeb().catch(()=>{});
+setInterval(()=>{if(webToken&&!document.hidden)syncWeb().catch(()=>{})},10000);
+async function webResult(j){
+ if(webBusy)return;
+ if(!confirm('准备 '+j.webCount+' 份可读临时 EPUB 并打开 Amazon 官网？\n请自己选择文件、核对账号并提交。不会发邮件。临时副本请在上传后清理，30 分钟后自动清理。'))return;
+ const stamp=rev,valid=()=>stamp===rev&&qBox.open;
+ const b=books.find(x=>x.id===j.owner);
+ if(!b)return notify('作品已移出书架。');
+ if(b.private)await auth(b);
+ if(valid())await webHandoff({job:j.key,tokens:{[b.id]:tokens[b.id]}},valid,()=>qBox.close())
+}
+$('sendPicked').onclick=()=>chooseChannel(true,via=>prepareCollection(selectedChapters(activeWork()),true,false,false,via));
 function workResults(w){
  const jobs=w.books.filter(b=>b.progress).sort((a,b)=>b.jobTime-a.jobTime);
  const job=jobs.find(busy)||(jobs[0]?.status!=='已完成'?jobs[0]:null);
  $('jobMessage').hidden=!job;
- $('jobMessage').textContent=job?.progress||'';
+ const previous=job&&['失败','已中断','发送未完成'].includes(job.status);
+ const stamp=job?.jobTime?new Date(job.jobTime*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):'';
+ const legacy=job?.status==='失败'&&job.progress==='制作失败 · 请检查原稿、磁盘空间及存储连接后重试。';
+ const message=legacy?'上次制作未完成，旧版未记录原因。请重新选章制作。':job?.progress||'';
+ $('jobMessage').textContent=previous?[stamp,legacy?'':'上次任务',message].filter(Boolean).join(' · '):message;
  $('jobMessage').classList.toggle('jobWarning',!!job&&['失败','已中断','发送未完成'].includes(job.status));
 }
 let directJob=null,directSeq=0,choiceSeq=0;
@@ -589,20 +671,20 @@ async function checkDirect(w,list){
  const check=++choiceSeq,button=$('directOriginal');
  button.disabled=true;button.onclick=null;
  button.title=!list.length?'请先勾选章节':w.demo?'样书不支持发送':'正在检测 EPUB…';
- if(!list.length||converting||w.books.some(busy)||w.demo)return;
+ if(!list.length||converting||w.demo)return;
  const request=chapterRequest(list);
  try{
-  const {choices,sourceReady:ready}=await api('direct-options',{...request,probe:true});
+  const {choices,versions,sourceReady:ready}=await api('direct-options',{...request,probe:true});
   if(check!==choiceSeq||workId===null||!activeWork())return;
   $('srPicked').disabled=!ready||!!srTask?.active;
-  $('makePicked').disabled=$('sendPicked').disabled=!ready;
+  $('quickBuild').disabled=$('makePicked').disabled=$('sendPicked').disabled=!ready;
   if(!ready&&!choices.length){
    button.title=$('selectionHint').textContent='原稿或成品不可用，请检查文件和磁盘连接。';return
   }
-  if(!choices.length){button.title='所选章节缺少可用的 EPUB';$('selectionHint').textContent='所选章节缺少可直接发送的 EPUB。可先制作，或检查磁盘连接。';return}
-  $('selectionHint').textContent=!ready?'原稿不可用，可直接发送已有 EPUB。':'已有 EPUB，可直接发送。选择「制作并发送」会重新处理画面。';
+  if(!choices.length){button.title='所选章节缺少可用的 EPUB';$('selectionHint').textContent='直接制作将另存 EPUB。要预览或修拼页，请选制作工作台。';return}
+  $('selectionHint').textContent=!ready?'原稿不可用，可直接发送已有 EPUB。':'已有 EPUB，可直接发送。直接制作会另存新版本，原成品保留。';
   button.disabled=false;button.title='直接发送选中的 '+list.length+' 个章节';
-  button.onclick=()=>openDirect(request,choices,list)
+  button.onclick=()=>chooseChannel(false,via=>openDirect(request,choices,list,versions,via))
  }catch(e){if(check===choiceSeq)$('selectionHint').textContent=button.title=e.message}
 }
 async function submitWithRepeatCheck(path,data,list,valid){
@@ -623,13 +705,48 @@ async function submitWithRepeatCheck(path,data,list,valid){
  if(!retry.ok)throw Error('发送记录有变化，请重新核对。');
  return true
 }
-function openDirect(request,choices,list){
+function editionLabel(file){
+ const key=file.recipe?.options?.edition||file.name.match(/-([ABCDE])-[a-f0-9]+\.epub$/i)?.[1];
+ const opts=file.recipe?.options,values=opts?.tuning||[0,0,0,0];
+ const micro=toneDefaults[toneIndex(toneDefaults,values)]?.name.split(' · ')[0]||'已微调';
+ const tone=(baseToneLabels[key]||'成品')+(values.some(Boolean)?' · '+micro:'');
+ const stamp=file.created?new Date(file.created*1000).toLocaleString('zh-CN',{hour12:false}):'早期版本';
+ return tone+(opts?' · '+modelName(recipeModel(opts)):'')+' · '+stamp+' · '+size(file.size)+(file.chapters>1?' · '+file.chapters+' 章':'')
+}
+function openDirect(request,choices,list,versions,via='web'){
  if(!choices.length||directJob)return;
  const w=activeWork();if(!w)return;
- directJob={request,choices,list,work:workId,mode,submitting:false};
- $('directFile').replaceChildren(...choices.map((group,i)=>new Option(group.every(e=>e.filename)?'已制作的 EPUB':group.every(e=>!e.filename)?'导入的 EPUB':i?'优先用导入的 EPUB':'优先用已制作的 EPUB',i)));
- $('directSource').hidden=choices.length<2;
- $('directPrivacy').hidden=!w.private;
+ const holder=$('directSource');holder.replaceChildren();
+ const picks=[];
+ directJob={request,choices,list,picks,work:workId,mode,submitting:false,via};
+ $('directSetup').hidden=via!=='mail';
+ $('directHeading').textContent=via==='web'?'网页上传 · 现有 EPUB':'邮件发送 · 现有 EPUB';
+ list.forEach((e,i)=>{
+  const preferred=choices[0].find(entry=>entry.indexes.includes(i));
+  const options=versions[i];
+  const select=node('select');
+  options.forEach((v,k)=>{
+   const b=w.books.find(b=>b.id===v.id),f=b?.exports.find(f=>f.name===v.filename);
+   select.add(new Option(v.filename?(f?'版本 '+(k+1)+' · '+editionLabel(f):'已制作的 EPUB'):'导入的 EPUB · '+(b?.title||e.label),k));
+   if(v.id===preferred.id&&v.filename===preferred.filename)select.value=k
+  });
+  picks[i]=options[+select.value];
+  if(options.length<2)return;
+  const row=node('div','row'),label=node('label','',list.length===1?'发送版本':numberLabel(e.index)+' · '+e.label);
+  label.append(select);
+  const preview=node('button','text','预览');
+  preview.onclick=async()=>{
+   const v=picks[i],b=w.books.find(x=>x.id===v.id);
+   const f=b?.exports.find(f=>f.name===v.filename);
+   const range=f?.selection?.find(([id,a,z])=>e.variants.some(x=>x.id===id)&&e.start===a&&e.end===z);
+   if(!b)return;
+   await readBook(b,v.filename,v.filename?range?.[3]||1:e.start)
+  };
+  select.onchange=()=>{picks[i]=options[+select.value];loadDirect()};
+  row.append(label,preview);holder.append(row)
+ });
+ holder.hidden=!holder.childElementCount;
+ $('directPrivacy').hidden=!w.private||via==='web';
  modal('directBox');loadDirect()
 }
 function directValid(j,seq){
@@ -637,35 +754,51 @@ function directValid(j,seq){
 }
 async function loadDirect(){
  const j=directJob;if(!j||j.submitting)return;
- const seq=++directSeq,entries=j.choices[+$('directFile').value];
+ const seq=++directSeq;
  j.plan=null;$('directConfirm').disabled=true;$('directConfirm').textContent='确认发送';
  $('directList').replaceChildren(...j.list.map(e=>node('div','',numberLabel(e.index)+'　'+e.label)));
- $('directSize').textContent='已选 '+j.list.length+' 章 · '+entries.length+' 份 EPUB';
- $('directRecipient').textContent='';$('directNote').textContent='正在检查文件和邮件限额…';
+ $('directSize').textContent='已选 '+j.list.length+' 章';
+ $('directRecipient').textContent='';$('directNote').textContent=j.via==='web'?'正在核对 EPUB…':'正在检查文件和邮件限额…';
  try{
+  const picks=j.picks.slice(),request={...j.request,picks};
+  const {choices}=await api('direct-options',request);
+  if(!directValid(j,seq))return;
+  const entries=choices[0];
+  if(!entries)throw Error('版本已变化或章节范围不完整，请重新选择。');
+  $('directSize').textContent='已选 '+j.list.length+' 章 · '+entries.length+' 份 EPUB';
   const grants={};
   for(const id of new Set(entries.map(e=>e.id))){
    const b=activeWork()?.books.find(x=>x.id===id);
-   if(!b||!loc(b).online||busy(b))throw Error('书库离线或该书正在处理中。');
+   if(!b||!loc(b).online)throw Error('书库离线。');
    await auth(b);if(!directValid(j,seq))return;
    if(b.private)grants[id]=tokens[id]
   }
-  j.data={...j.request,entries,tokens:grants};
+  j.data={...request,entries,tokens:grants,channel:j.via};
+  if(j.via==='web'){
+   for(const item of entries)$('directList').append(node('div','',(item.filename?'成品':'导入的 EPUB')+' · '+size(item.size)+(item.ranges.length?' · 仅所选章节':' · 完整文件')));
+   if(entries.some(e=>!e.ranges.length&&e.size>190000000)){
+    $('directNote').textContent='超过 190 MB。请返回选择「制作并发送 → 网页上传 → 压成一本」。不会自动分册。';return
+   }
+   j.plan={channel:'web',plans:entries};
+   $('directNote').textContent=(j.list.some(e=>e.sent)?'这些章节已有邮件提交记录，请先核对 Kindle 书库，避免重复。\n':'')+'确认后在本机生成可读临时副本，打开文件夹和 Amazon 官网。请核对账号，手动选择文件并提交。不会发邮件。上传后请清理，30 分钟后自动清理。';
+   $('directConfirm').textContent='准备文件并打开官网';$('directConfirm').disabled=false;
+   return
+  }
   const plan=await api('direct-info',j.data);
   if(!directValid(j,seq))return;
   if(!plan.address||!plan.sender){$('directNote').textContent='请先填写发件邮箱和 Kindle 收件地址。';return}
   j.plan=plan;
   $('directRecipient').textContent='发件邮箱　'+plan.sender+'\n收件地址　'+plan.address;
-  for(const item of plan.plans)$('directList').append(node('div','',(item.filename?'成品 · '+item.filename:'原稿 · '+item.stem+'.epub')+' · '+size(item.size)+(item.ranges.length?' · 选取 '+item.ranges.map(r=>'P'+r.join('–')).join('、'):' · 完整文件')));
+  for(const item of plan.plans)$('directList').append(node('div','',(item.filename?'成品 · ':'原稿 · ')+item.stem+'.epub'+' · '+size(item.size)+(item.ranges.length?' · 选取 '+item.ranges.map(r=>'P'+r.join('–')).join('、'):' · 完整文件')));
   $('directNote').textContent=(plan.split?'单册限额 '+plan.limit+' MB，超出时按原图分册。':'')+(plan.partial||plan.split?'仅封装所选内容，保留原图和阅读方向，不超分、不压缩。':'直接发送现有文件，不重新制作。')+'共 '+plan.count+' 册，每册一封邮件。';
-  $('directConfirm').textContent='确认发送（'+plan.count+' 册）';
+  $('directConfirm').textContent='确认发送 '+plan.count+' 封邮件';
   $('directConfirm').disabled=false
  }catch(e){if(directValid(j,seq))$('directNote').textContent=e.message}
 }
-$('directFile').onchange=loadDirect;
+
 $('directBox').oncancel=e=>{if(directJob?.submitting)e.preventDefault()};
 $('directBox').onclose=()=>{
- directSeq++;directJob=null;$('directList').replaceChildren();$('directFile').replaceChildren();
+ directSeq++;directJob=null;$('directList').replaceChildren();$('directSource').replaceChildren();
  for(const id of ['directRecipient','directSize','directNote'])$(id).textContent=''
 };
 $('directConfirm').onclick=async()=>{
@@ -674,9 +807,17 @@ $('directConfirm').onclick=async()=>{
  const w=activeWork();
  if(!w||JSON.stringify(j.request)!==JSON.stringify(chapterRequest(selectedChapters(w))))return notify('选章已经变化，请返回重新勾选。');
  j.submitting=true;
- const lock=state=>{for(const id of ['directConfirm','exitDirect','directSetup','directFile','directCancel'])$(id).disabled=state};
+ const lock=state=>{for(const el of document.querySelectorAll('#directBox button,#directBox select'))el.disabled=state};
  lock(true);
  try{
+  if(j.via==='web'&&approved.channel==='web'){
+   $('directNote').textContent='正在本机准备文件，尚未上传…';
+   await webHandoff(j.data,()=>directValid(j,seq),()=>{$('directBox').close()});
+   return
+  }
+  if(j.via!=='mail'||approved.channel!=='mail')throw Error('发送方式已变化，请重新选择。');
+  if(!confirm('确认通过邮件发送 '+approved.count+' 册，共 '+approved.count+' 封？\n收件地址：'+approved.address+(approved.split?'\n当前文件会按附件限额分册。':'')+'\n已提交的邮件不能撤回。'))return;
+  if(!directValid(j,seq))return;
   if(!await submitWithRepeatCheck('direct-send',{...j.data,approved},j.list,()=>directValid(j,seq)))return;
   if(directValid(j,seq)){chosenEpisodes.clear();$('directBox').close();draw();notify('已加入发送队列')}
   await refresh()
@@ -684,61 +825,96 @@ $('directConfirm').onclick=async()=>{
  finally{j.submitting=false;lock(false)}
 };
 
-async function prepareCollection(list,send){
- if(!list.length||converting)return;
+function selectedVersion(){
+ return pendingCollection?.versions[+$('editVersion').value]
+}
+function restoreVersion(){
+ const plan=pendingCollection,file=selectedVersion(),r=file?.recipe;
+ const options={...workflow,...r?.options};
+
+ if(r?.options)options.model=recipeModel(r.options);
+ plan.tuning=[...((r?r.options?.tuning:workflow.tuning)||[0,0,0,0])];
+ applyBuildDefaults(makeForm,options);
+ if(printJob){resetSuggestion(printJob);showTones(printJob)}
+ const target=makeForm.elements.target;
+ target.disabled=plan.send||plan.web;
+ if(plan.send)target.value='mail';
+ if(plan.web){target.value='web';makeForm.elements.strategy.value='compress'}
+ if(!r?.options?.strategy&&plan.send&&workflow.target!=='mail')makeForm.elements.strategy.value='split';
+ if(!['compress','split'].includes(makeForm.elements.strategy.value))makeForm.elements.strategy.value=target.value==='web'?'compress':'split';
+ $('collectionTitle').value=(r?.title||plan.title).slice(0,80);
+ for(const [i,ep] of plan.list.entries()){
+  const part=file?(r?.marks?.[i]||{}):plan.previous[i];
+  ep.marks={...part};ep.splits=new Set();ep.reviewed=false
+ }
+ $('versionHint').textContent=r?'已载入该版本的制作设置和拼页标记。':file?'旧版没有拼页记录，已按当前设置重新检测。':plan.list.some(e=>e.made)?'章节范围或原稿不同，将另存新版本，原合订本保留。':'';
+ $('versionHint').hidden=!$('versionHint').textContent
+}
+$('editVersion').onchange=()=>{
+ const j=printJob;
+ if(!j||j.saving)return;
+ if(j.modified&&!confirm('切换版本会放弃工作台内尚未保存的改动，继续吗？')){
+  $('editVersion').value=j.version;return
+ }
+ j.version=$('editVersion').value;j.modified=false;
+ restoreVersion();j.piece=0;j.view='after';if(j.token)rescan(j)
+};
+async function prepareCollection(list,send,edit=false,quick=false,via='web'){
+ if(!list.length||converting||printJob)return;
  const w=activeWork(),head=list[0],last=list.at(-1);
  const offline=list.find(e=>!loc(e.b).online);
  if(offline)return notify('「'+offline.label+'」存储位置离线，请重新连接后制作。');
  const count=list.length,pages=list.reduce((n,e)=>n+e.end-e.start+1,0);
  const span=count===1?(head.label===w.name?'':' · '+head.label):count===w.episodes.length?' · 全 '+count+' '+w.unit:
   last.index-head.index+1===count?' · 第 '+(head.index+1)+'–'+(last.index+1)+' '+w.unit:' · 选集 '+count+' '+w.unit;
- $('reviewSelection').checked=!!workflow.review;
- applyBuildDefaults(makeForm);
- const plan={list:list.map(e=>({...e,marks:{}})),send,work:workId,mode};pendingCollection=plan;
- $('collectionHeading').textContent=send?'制作并发送到 Kindle':'制作 EPUB';
- $('collectionTitle').value=(w.name+span).slice(0,80);
- $('collectionList').replaceChildren(...list.map(e=>{
-  const row=node('div','row');row.append(node('span','ordinal',numberLabel(e.index)),node('b','',e.label),node('small','spacer',e.b.format+' · '+(e.end-e.start+1)+' 页'));return row
- }));
- $('collectionNote').textContent='共 '+count+' '+w.unit+' · 原稿 '+pages+' 页 · '+(count>1?'按正序合为一本，保留目录。':'只制作勾选的章节。')+'成品保存至'+(head.b.demo?'本机样书目录':label(loc(head.b)))+'。';
- const target=makeForm.elements.namedItem('target');target.value=send?'mail':workflow.target||'web';target.disabled=send;
- target.querySelector('option[value="mail"]').textContent=send?'邮件':'邮件 34 MB';
- makeForm.onchange=()=>{
-  const option=k=>makeForm.elements.namedItem(k).selectedOptions[0].textContent;
-  $('buildSummary').textContent=option('edition')+'　/　'+option('mode')+'　/　'+option('pair')
- };
- makeForm.onchange();$('collectionSettings').open=false;
- $('setupForSend').hidden=!send;
- $('recipientInfo').hidden=!send;$('recipientInfo').textContent=send?'正在读取 Kindle 地址…':'';
- $('submitCollection').disabled=send;
- $('reviewSelection').onchange();
- modal('collectionBox');$('collectionList').scrollTop=0;
- if(send)await updateRecipient(plan)
+ const matches=([id,a,z],e)=>id===e.b.id&&a===e.start&&z===e.end;
+ const versions=head.outputs.filter(({owner,file})=>owner.id===head.b.id&&file.master&&file.selection?.length===count&&file.selection.every((row,i)=>matches(row,list[i]))).map(v=>v.file).sort((a,b)=>b.created-a.created);
+ const previous=list.map(e=>{
+  const f=e.outputs.map(x=>x.file).filter(f=>f.selection?.some(row=>matches(row,e))).sort((a,b)=>b.created-a.created)[0];
+  return f?.recipe?.marks?.[f.selection.findIndex(row=>matches(row,e))]||{}
+ });
+ const plan={list:list.map(e=>({...e,marks:{}})),versions,previous,title:w.name+span,send:send&&via==='mail',web:send&&via==='web',work:workId,mode,rev};pendingCollection=plan;
+ if(quick)return quickBuild(plan);
+ $('editVersion').replaceChildren(...versions.map((f,i)=>new Option('版本 '+(i+1)+' · '+editionLabel(f),i)));
+ $('versionPanel').hidden=!versions.length;
+ $('saveVersion').value=versions.length?'replace':'keep';
+ $('reviewSelection').checked=edit||!!workflow.review;
+ $('reuseSR').checked=true;
+ $('collectionNote').textContent=count+' 章 · 原稿 '+pages+' 页 · 保存至'+(head.b.demo?'本机样书目录':label(loc(head.b)));
+ $('setupForSend').hidden=!plan.send;$('recipientInfo').hidden=!send;
+ $('recipientInfo').textContent=plan.web?'网页上传 · 制作完成后在「制作队列」点「网页上传」，确认后打开官网，手动选择并提交文件。不会发邮件。':plan.send?'正在读取 Kindle 地址…':'';
+ makeForm.replaceChildren(...Array.from($('options').children).map(x=>x.cloneNode(true)));
+ makeForm.querySelector('.pictureChoice').closest('label').after(tunePanel);
+ $('toneName').value='';$('nameTone').hidden=true;
+ restoreVersion();
+ const opened=openPrint();
+ if(send)await updateRecipient(plan);
+ await opened
 }
 async function updateRecipient(plan){
- const w=activeWork();
- if(plan?.send&&w){
-  const r=await api('recipient');
-  if(pendingCollection!==plan||!$('collectionBox').open)return;
-  plan.recipient=r.address;plan.sender=r.sender;
-  makeForm.elements.namedItem('target').querySelector('option[value="mail"]').textContent=r.address?'邮件 '+r.limit+' MB':'邮件';
-  $('recipientInfo').textContent=r.address?(w.private?'秘密书架 · 发送后邮箱和 Kindle 将保留可读副本。\n':'')+'发件邮箱　'+r.sender+'\n收件地址　'+r.address+'\n超过 '+r.limit+' MB 时压缩或分册。':'请先在「发送设置」填写邮箱，或返回选章仅制作 EPUB。';
-  $('submitCollection').disabled=!r.address
- }
+ if(!plan?.send)return;
+ const r=await api('recipient');
+ if(pendingCollection!==plan||!$('printBox').open)return;
+ plan.recipient=r.address;plan.sender=r.sender;
+ makeForm.elements.target.querySelector('option[value=mail]').textContent=r.address?'邮件 '+r.limit+' MB':'邮件';
+ $('recipientInfo').textContent=r.address?'附件　'+activeWork().name+'.epub\n发件邮箱　'+r.sender+'\n收件地址　'+r.address+'\n超过 '+r.limit+' MB 时按下方所选方式处理。':'请先在「发送设置」填写发件邮箱和 Kindle 地址。';
+ if(printJob){printJob.recipient=r.address;printReady(printJob)}
 }
-$('collectionBox').onclose=()=>{pendingCollection=null;$('collectionList').replaceChildren();$('recipientInfo').textContent=''};
-$('reviewSelection').onchange=()=>{$('submitCollection').textContent=$('reviewSelection').checked?'检测并预览':pendingCollection?.send?'确认制作并发送':'开始制作'};
-$('submitCollection').onclick=()=>$('reviewSelection').checked?openPrint():commitCollection();
 async function commitCollection(previewToken='',pairable=false){
  const plan=pendingCollection,title=$('collectionTitle').value.trim();
  if(!plan||converting||plan.work!==workId||plan.mode!==mode)return;
  if(!title)return notify('请填写书名');
  const {list,send,recipient}=plan;
  if(send&&!recipient)return;
- converting=true;$('submitCollection').disabled=true;
+ converting=true;
  try{
   const d=Object.fromEntries(new FormData(makeForm));
+  d.pair=makeForm.elements.pair.value;d.tuning=plan.tuning;
+  d.reuseSR=$('reuseSR').checked;
+  const old=selectedVersion();
+  if(old&&$('saveVersion').value==='replace')d.replace={name:old.name,digest:old.digest,selection:old.selection};
   d.quality=+d.quality;d.previewToken=previewToken;d.title=title;d.send=send;d.tokens={};
+  if(plan.web){d.web=true;d.target='web';d.channel='web'}
   if(send){d.target='mail';d.recipient=recipient;d.sender=plan.sender;
   }
   d.chapters=list.map(e=>({id:e.b.id,start:e.start,end:e.end,label:e.label,marks:previewToken&&pairable?e.marks:{}}));
@@ -746,19 +922,21 @@ async function commitCollection(previewToken='',pairable=false){
    if(plan!==pendingCollection||mode!==plan.mode)return;
    if(b.private){await auth(b);d.tokens[b.id]=tokens[b.id]}
   }
-  if(plan!==pendingCollection||mode!==plan.mode||!$('collectionBox').open)return;
+  if(plan!==pendingCollection||mode!==plan.mode||!$('printBox').open)return;
   if(previewToken&&(printJob?.token!==previewToken||!$('printBox').open))return;
   if(send){
-   const valid=()=>plan===pendingCollection&&mode===plan.mode&&workId===plan.work&&$('collectionBox').open&&(!previewToken||printJob?.token===previewToken&&$('printBox').open);
+   const valid=()=>plan===pendingCollection&&mode===plan.mode&&workId===plan.work&&$('printBox').open&&(!previewToken||printJob?.token===previewToken&&$('printBox').open);
    if(!await submitWithRepeatCheck('collection',d,list,valid))return false
-  }else await api('collection',d);
+  }else if(!await queueBuild(d,()=>plan===pendingCollection&&mode===plan.mode&&$('printBox').open))return false;
   if(plan===pendingCollection){
-   chosenEpisodes.clear();$('collectionBox').close();
-   notify(send?'已加入制作和发送队列':'已加入制作队列')
+   chosenEpisodes.clear();
+   if(printJob){printJob.committed=true;$('printBox').close()}
+   notify(send?'已加入制作和邮件发送队列':plan.web?'制作完成后，在队列中点「网页上传」。':'已加入制作队列');
+   if(plan.web&&!qBox.open)$('queueBtn').click()
   }
   await refresh();return true
  }finally{
-  converting=false;$('submitCollection').disabled=false;
+  converting=false;
   if(activeWork())syncChoice(activeWork())
  }
 };
@@ -1097,31 +1275,340 @@ $('lookupWork').onclick=()=>{
 let printJob=null;
 const printItem=()=>printJob?.files[printJob.index];
 const printLength=f=>f.end-f.start+1;
-const printValid=j=>j===printJob&&$('printBox').open;
-function printReady(j){
- $('printConfirm').disabled=!j.done||!j.ready||!!j.error||j.saving;
- $('printStatus').textContent=j.error||(!j.done?'正在按章节检测拼页，未确认前不会制作或发送。':j.send?'发送至 '+j.recipient+' · '+j.files.length+' 个章节'+(j.private?' · 邮箱和 Kindle 会保留可读副本':''):'共 '+j.files.length+' 个章节 · 未手动拼合的待核对页保持分开。')
+const printValid=j=>j===printJob&&!j.paused&&$('printBox').open;
+function samplePages(list,current=-1,at=1){
+ const count=list.reduce((s,f)=>s+printLength(f),0);
+ const target=Math.min(count,96,Math.max(48,list.length,Math.ceil(4*Math.sqrt(count))));
+ if(!target)return [];
+ // Include each chapter when possible. Divide remaining slots by largest page gap.
+ const take=list.map(()=>0);
+ if(list.length>target){
+  for(let i=0;i<target;i++)take[Math.round(i*(list.length-1)/(target-1))]=1;
+  if(current>=0&&!take[current]){
+   let closest=-1;
+   take.forEach((n,i)=>{if(n&&(closest<0||Math.abs(i-current)<Math.abs(closest-current)))closest=i});
+   take[closest]=0;take[current]=1
+  }
+ }else{
+  take.fill(1);
+  for(let k=list.length;k<target;k++){
+   let pick=-1,gap=0;
+   list.forEach((f,i)=>{
+    const len=printLength(f),space=len/take[i];
+    if(take[i]<len&&space>gap){pick=i;gap=space}
+   });
+   if(pick<0)break;
+   take[pick]++
+  }
+ }
+ const samples=[];
+ list.forEach((f,i)=>{
+  const n=take[i],length=printLength(f);
+  const pages=Array.from({length:n},(_,k)=>Math.floor((k+.5)*length/n));
+  if(i===current&&n){
+   let best=0;
+   pages.forEach((p,k)=>{if(Math.abs(p-at+1)<Math.abs(pages[best]-at+1))best=k});
+   pages[best]=Math.max(0,Math.min(length-1,at-1))
+  }
+  for(const p of pages)samples.push({id:f.b.id,page:f.start+p})
+ });
+ return samples
 }
+async function suggestTone(samples,tokens,valid,progress){
+ const grants={};
+ for(const {id} of samples)grants[id]=tokens[id];
+ if(!valid())throw Error('本次操作已取消');
+ const ticket=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+ let busy=false,active=true;
+ progress(0,samples.length);
+ const timer=setInterval(async()=>{
+  if(busy||!active)return;
+  busy=true;
+  try{
+   const r=await api('tone-progress',{ticket,cancel:!valid()});
+   if(active&&valid()&&r.done>=0)progress(r.done,samples.length)
+  }catch{}finally{busy=false}
+ },550);
+ try{return await api('tone-suggest',{samples,tokens:grants,ticket})}
+ finally{active=false;clearInterval(timer)}
+}
+async function quickBuild(plan){
+ const {list}=plan,valid=()=>pendingCollection===plan&&mode===plan.mode&&workId===plan.work&&plan.rev===rev;
+ const d={...workflow,chapters:[],title:plan.title.slice(0,80),tokens:{},send:false,reuseSR:true};
+ const auto=d.autoTone;
+ converting=true;syncChoice(activeWork());
+ $('selectionHint').textContent=auto?'正在抽样优化灰阶…':'正在准备制作…';
+ try{
+  for(const [index,f] of list.entries()){
+   if(!valid())return;
+   if(f.b.private&&!d.tokens[f.b.id]){await auth(f.b);d.tokens[f.b.id]=tokens[f.b.id]}
+   const marks=d.mode==='strip'||d.layout==='split'||d.pair==='off'?{}:plan.previous[index];
+   d.chapters.push({id:f.b.id,start:f.start,end:f.end,label:f.label,marks})
+  }
+  if(auto){
+   const result=await suggestTone(samplePages(list),d.tokens,valid,(n,total)=>{
+    $('selectionHint').textContent='墨水屏分析 · '+n+' / '+total+' 页'
+   });
+   d.edition=result.edition;d.tuning=result.tuning
+  }
+  if(!valid())return;
+  if(!await queueBuild(d,valid))return;
+  if(valid()){chosenEpisodes.clear();notify('已加入制作队列，将另存 EPUB，不发送')}
+  await refresh()
+ }catch(e){if(valid())notify(e.message)}
+ finally{
+  if(pendingCollection===plan)pendingCollection=null;
+  converting=false;if(activeWork())syncChoice(activeWork())
+ }
+}
+function resetSuggestion(j){
+ j.undoTone=null;$('suggestTone').textContent='一键优化';$('suggestResult').hidden=true
+}
+$('suggestTone').onclick=async()=>{
+ const j=printJob;if(!j||!j.token||j.saving||j.optimizing||!printValid(j))return;
+ if(j.undoTone){
+  const {tuning,edition,ink}=j.undoTone;$('inkProof').checked=ink;resetSuggestion(j);adjustTone(tuning,edition);return
+ }
+ j.optimizing=true;printReady(j);$('suggestTone').textContent='分析中…';
+ j.form.inert=true;$('editVersion').disabled=true;
+ const token=j.token,valid=()=>printValid(j)&&j.token===token;
+ try{
+  const samples=samplePages(j.files,j.index,j.n),count=samples.length;
+  for(const {id} of samples){
+   if(!valid())return;
+   await printGrant(j,j.files.find(f=>f.b.id===id))
+  }
+  const sampleKey=JSON.stringify(samples);
+  const result=j.sampleKey===sampleKey?j.recommendation:await suggestTone(samples,tokens,valid,(n,total)=>{
+   $('suggestTone').textContent='分析 '+n+' / '+total
+  });
+  if(!valid())return;
+  j.sampleKey=sampleKey;j.recommendation=result;
+  const undo={edition:j.form.elements.edition.value,tuning:pendingCollection.tuning,ink:$('inkProof').checked};
+  $('inkProof').checked=true;
+  j.view='after';adjustTone(result.tuning,result.edition);
+  j.undoTone=undo;
+  $('suggestResult').textContent='墨水屏模拟 · 有效样本 '+result.count+'/'+count+' 页 · '+result.reason;
+  $('suggestResult').hidden=false
+ }catch(e){if(valid())notify(e.message)}
+ finally{
+  if(j===printJob){
+   j.optimizing=false;j.form.inert=false;$('editVersion').disabled=false;
+   $('suggestTone').textContent=j.undoTone?'撤销优化':'一键优化';
+   printReady(j)
+  }
+ }
+};
+const tunePanel=$('tunePanel'),knobs=[...tunePanel.querySelectorAll('input[type=range]')];
+const baseToneLabels={A:'黑',B:'透亮',C:'原始灰度',D:'清透',E:'深墨'};
+const toneDefaults=[
+ {name:'无微调',tuning:[0,0,0,0]},
+ {name:'Kindle 均衡',tuning:[3,3,5,4]},
+ {name:'淡印修复 · 泛白线淡',tuning:[27,0,-7,12]},
+ {name:'旧纸增白 · 灰底扫描',tuning:[3,19,4,4]},
+ {name:'柔和灰阶 · 保护网点',tuning:[0,0,7,-8]},
+ {name:'暗部提亮 · 浓墨原稿',tuning:[0,0,19,-6]}
+];
+function toneIndex(all,values){
+ return all.findIndex(t=>t.tuning.every((v,i)=>v===values[i]))
+}
+const toneEffects={
+ A:'按每页明暗决定加深程度',
+ B:'拉开明暗对比',
+ C:'保留原稿灰阶',
+ D:'提亮暗部，保留浓黑',
+ E:'压深灰阶，补强浅色细线'
+};
+function paintToneSummary(form,values){
+ const summary=form.querySelector('.toneSummary');
+ const labels=['黑场','纸白','中间调','对比度'];
+ summary.replaceChildren(toneEffects[form.elements.edition.value]+' · ');
+ const extras=[];
+ values.forEach((value,i)=>{
+  if(!value)return;
+  const item=document.createElement('span');
+  item.textContent=labels[i]+(value>0?' +':' ')+value;
+  extras.push(item)
+ });
+ if(!extras.length){summary.append('无额外微调');return}
+ summary.append('微调 ');
+ extras.forEach((item,i)=>{if(i)summary.append('、');summary.append(item)})
+}
+function paintChoices(select,values,saved=[],selected){
+ const all=[...toneDefaults,...saved];
+ const index=selected??toneIndex(all,values);
+ select.replaceChildren(...all.map((t,i)=>new Option(i<toneDefaults.length?t.name:'我的 · '+t.name+'（原配 '+baseToneLabels[t.edition]+'）',i)));
+ if(index<0)select.add(new Option('自定义微调',-1));
+ select.value=index;
+ paintToneSummary(select.form,values);
+ return index
+}
+function showTones(j,selected){
+ const select=j.form.querySelector('.pictureChoice');
+ select.id='toneChoice';
+ const index=paintChoices(select,pendingCollection.tuning,j.saved,selected);
+ $('deleteTone').hidden=index<toneDefaults.length;
+ knobs.forEach((k,i)=>{k.value=pendingCollection.tuning[i];k.nextElementSibling.value=k.value})
+}
+async function presets(j,action='list',name=''){
+ try{
+  const result=await api('tone-presets',{action,name,shelf:pendingCollection.mode,edition:j.form.elements.edition.value,tuning:pendingCollection.tuning});
+  if(j!==printJob)return;
+  j.saved=result.items;showTones(j,action==='save'?toneDefaults.length:undefined);
+  if(action==='save'){$('toneName').value='';$('nameTone').hidden=true}
+ }catch(e){if(printValid(j))notify(e.message)}
+}
+tunePanel.onchange=e=>e.stopPropagation();
+$('newTone').onclick=()=>{$('nameTone').hidden=!$('nameTone').hidden;if(!$('nameTone').hidden)$('toneName').focus()};
+$('toneName').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('saveTone').click()}};
+$('saveTone').onclick=()=>{
+ const name=$('toneName').value.trim();if(!name)return notify('请填写预设名');
+ return presets(printJob,'save',name)
+};
+$('deleteTone').onclick=()=>{
+ const t=printJob.saved[+$('toneChoice').value-toneDefaults.length];
+ if(t&&confirm('删除预设「'+t.name+'」？现有成品不受影响。'))return presets(printJob,'delete',t.name)
+};
+function adjustTone(values,edition,index){
+ const j=printJob;if(!j||j.saving)return;
+ resetSuggestion(j);pendingCollection.tuning=[...values];
+ const changed=edition&&edition!==j.form.elements.edition.value;
+ if(changed)j.form.elements.edition.value=edition;
+ j.modified=true;j.files.forEach(f=>f.reviewed=false);showTones(j,index);printReady(j);
+ if(changed&&j.token)gotoPrint(j.index,j.n,j.piece);
+ else if(j.ready){
+  if(['before','adjacent'].includes(j.view))selectView('after');
+  else refreshTone(j)
+ }
+}
+$('resetTone').onclick=()=>adjustTone([0,0,0,0]);
+knobs.forEach(k=>k.oninput=()=>adjustTone(knobs.map(v=>+v.value)));
+$('inkProof').onchange=()=>{
+ const j=printJob;if(j?.ready)selectView(['before','adjacent'].includes(j.view)?'after':j.view)
+};
+function refreshTone(j){
+ if(j.frame)return;
+ j.frame=setTimeout(()=>{
+  j.frame=0;
+  if(!printValid(j)||!j.ready)return;
+  const el=$('printImages'),[x,y]=[el.scrollLeft,el.scrollTop];
+  const large=el.classList.contains('expanded');
+  selectView(j.view);
+  if(large){el.classList.add('expanded');$('printZoom').textContent='适应窗口'}
+  el.scrollTo(x,y)
+ },16)
+}
+// The paper and ink endpoints are illustrative, never written into the book.
+function toneImage(j){
+ const im=j.page.after,ink=$('inkProof').checked,values=pendingCollection.tuning;
+ if(!ink&&!values.some(Boolean))return im;
+ const [black,paper,mid,contrast]=values,lut=new Uint8Array(256);
+ for(let i=0;i<256;i++){
+  let x=Math.max(0,Math.min(1,(i-black)/(255-black-paper)));
+  x+=mid/55*x*(1-x);x+=contrast/55*x*(1-x)*(2*x-1);
+  const v=Math.round(255*x);
+  lut[i]=ink?Math.round(43+174*Math.round(v/17)/15):v
+ }
+ if(j.buffer?.im!==im){
+  const canvas=node('canvas');canvas.width=im.naturalWidth;canvas.height=im.naturalHeight;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(im,0,0);
+  const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+  j.buffer={canvas,ctx,im,pixels,base:pixels.data.slice()}
+ }
+ const {canvas,ctx,pixels,base}=j.buffer,d=pixels.data;
+ for(let i=0;i<d.length;i+=4)d[i]=d[i+1]=d[i+2]=lut[base[i]];
+ ctx.putImageData(pixels,0,0);
+ canvas.setAttribute('aria-label',ink?'墨水屏模拟':'灰阶微调成品');
+ return canvas
+}
+async function adjacent(j,p){
+ const f=printItem(),n=j.n,seq=j.seq,area=$('printImages');
+ area.className='adjacent';$('printZoom').hidden=true;
+ area.textContent='正在读取相邻原稿…';
+ const valid=()=>printValid(j)&&j.seq===seq&&j.view==='adjacent';
+ try{
+  const r=await api(link('proof/'+f.b.id,f.b.id),{...printData(j,f,n),trim:false,fill:false,layout:'auto',pair:'off',marks:{}});
+  if(!valid())return;
+  area.replaceChildren(...r.images.map((item,i)=>{
+   const im=new Image();im.src='data:image/jpeg;base64,'+item.data;
+   im.alt='原稿第 '+(n+(j.form.elements.mode.value==='rtl'?1-i:i))+' 页';return im
+  }))
+ }catch(e){if(valid())area.textContent=e.message}
+}
+function pauseWorkbench(){
+ const j=printJob;if(!j||j.paused)return;
+ j.paused=true;j.seq++;j.round++;
+ $('quitBench').disabled=$('resumeBench').disabled=!!j.saving;
+ modal('workCurtain');
+ j.cache.clear();j.buffer=null;printWait(j,'');
+ if(!j.saving){
+  conceal();
+  if(j.token)api('preview/close',{previewToken:j.token}).catch(()=>{});
+  j.token=null
+ }
+}
+$('workCurtain').oncancel=e=>e.preventDefault();
+$('quitBench').onclick=()=>setMode('sfw');
+$('resumeBench').onclick=()=>{
+ const j=printJob;
+ if(!j||!$('printBox').open)return setMode('sfw');
+ $('workCurtain').close();j.paused=false;startPreview(j,true)
+};
+async function startPreview(j,resume=false){
+ const seq=++j.seq;
+ printWait(j,'准备预览…');
+ try{
+  const {token}=await api('preview/open',{});
+  if(!printValid(j)||seq!==j.seq){await api('preview/close',{previewToken:token});return}
+  j.token=token;rescan(j,null,resume)
+ }catch(e){if(printValid(j)&&seq===j.seq)printWait(j,e.message,true)}
+}
+
+function printReady(j){
+ const checking=$('reviewSelection').checked,remaining=j.files.filter(f=>!f.reviewed).length;
+ $('approveChapter').hidden=!checking;
+ $('approveChapter').disabled=!j.ready||j.saving||printItem().checked<printLength(printItem())||!!printItem().reviewed;
+ $('approveChapter').textContent=printItem().reviewed?'已核对':'本章已核对';
+ const title=$('collectionTitle').value.trim();
+ $('suggestTone').disabled=!j.token||!!j.optimizing||!!j.saving;
+ $('printConfirm').disabled=!!j.optimizing||!title||!j.done||!j.ready||!!j.error||j.saving||(checking&&remaining>0)||(j.send&&!j.recipient);
+ const dest=j.send?(j.recipient?'发送至 '+j.recipient+(j.private?' · 邮箱和 Kindle 会保留副本':''):'请先配置发送邮箱'):'';
+ const saving=selectedVersion()&&$('saveVersion').value==='replace'?'替换所选成品':'另存新成品';
+ $('printStatus').textContent=j.error||(!title?'请填写书名':!j.done?'正在检测拼页，确认前不会制作或发送。':checking&&remaining?'还有 '+remaining+' 章待核对，请查看后点「本章已核对」。':[j.files.length+' 章',saving,j.form.elements.target.selectedOptions[0]?.textContent,j.form.elements.strategy.value==='compress'?'压成一本':'按大小分册',dest].filter(Boolean).join(' · '));
+ $('reuseChoice').hidden=j.form.elements.model.value==='off';
+}
+$('collectionTitle').oninput=$('reviewSelection').onchange=$('saveVersion').onchange=()=>{if(printJob)printReady(printJob)};
+$('approveChapter').onclick=()=>{
+ const j=printJob;if(!j||!j.ready||j.saving||$('approveChapter').disabled)return;
+ printItem().reviewed=true;
+ const next=j.files.findIndex(f=>!f.reviewed);
+ if(next>=0)gotoPrint(next,1,0,'after');else printReady(j)
+};
 function selectView(view){
  const j=printJob;if(!j?.page)return;
  const p=j.page,area=$('printImages');
- if(view==='seam'&&!p.seam)view='after';
+ const review=printItem().rows.some(r=>r.page===j.n&&r.kind==='review');
+ if((view==='seam'&&!p.seam)||(view==='adjacent'&&!review))view='after';
  j.view=view;area.replaceChildren();area.className='';area.scrollTop=area.scrollLeft=0;
  for(const btn of $('printTabs').children){
+  if(btn.dataset.view==='adjacent')btn.hidden=!review;
   btn.disabled=btn.dataset.view==='seam'&&!p.seam;
   btn.setAttribute('aria-pressed',String(view===btn.dataset.view))
  }
  $('printZoom').hidden=view==='seam'||view==='both';$('printZoom').textContent='放大';
+ if(view==='adjacent')return adjacent(j,p);
  if(view==='seam'){
-  const canvas=node('canvas'),im=p.after;
-  canvas.width=Math.min(im.naturalWidth,560);canvas.height=im.naturalHeight;
-  const x=Math.max(0,Math.min(im.naturalWidth-canvas.width,Math.round(im.naturalWidth*p.seam-canvas.width/2)));
+  const canvas=node('canvas'),im=toneImage(j);
+  const width=im.naturalWidth||im.width,height=im.naturalHeight||im.height;
+  canvas.width=Math.min(width,560);canvas.height=height;
+  const x=Math.max(0,Math.min(width-canvas.width,Math.round(width*p.seam-canvas.width/2)));
   canvas.getContext('2d').drawImage(im,-x,0);canvas.setAttribute('aria-label','成品接缝局部，上下滚动查看');
   area.className='seamView';area.append(canvas);return
  }
  for(const key of view==='both'?['before','after']:[view]){
-  const fig=node('figure');fig.append(p[key]);
-  if(view==='both')fig.append(node('figcaption','',key==='before'?'原稿':'成品'));
+  const fig=node('figure');fig.append(key==='after'?toneImage(j):p.before);
+  const ink=key==='after'&&$('inkProof').checked;
+  if(view==='both')fig.append(node('figcaption','',key==='before'?'原稿':ink?'模拟 · 16 级灰阶':'成品'));
   area.append(fig)
  }
 }
@@ -1133,22 +1620,26 @@ $('printZoom').onclick=()=>{
 };
 function printData(j,f,n){
  const d=Object.fromEntries(new FormData(j.form));
- d.pair=j.form.elements.pair.value;d.quality=+d.quality;if(j.send)d.target='mail';
- return {...d,start:f.start,end:f.end,page:n,single:false,marks:j.pairable?f.marks:{},previewToken:j.token}
+ d.pair=j.form.elements.pair.value;d.quality=+d.quality;if(j.send)d.target='mail';if(j.web)d.target='web';
+ return {...d,reuseSR:$('reuseSR').checked,start:f.start,end:f.end,page:n,single:false,marks:j.pairable?f.marks:{},previewToken:j.token}
 }
-async function printRequest(j,action,f,n,piece=0){
+async function printGrant(j,f){
  if(f.b.private&&!tokens[f.b.id]){
   j.grants??=new Map();
   if(!j.grants.has(f.b.id))j.grants.set(f.b.id,auth(f.b).finally(()=>j.grants.delete(f.b.id)));
   await j.grants.get(f.b.id)
  }
  if(!printValid(j))throw Error('已取消');
+}
+async function printRequest(j,action,f,n,piece=0){
+ await printGrant(j,f);
+ if(!printValid(j))throw Error('已取消');
  return api(link('preview/'+action+'/'+f.b.id,f.b.id),{...printData(j,f,n),piece})
 }
-function printWait(j,message,error=false){
+function printWait(j,message,error=false,keep=false){
  j.ready=false;j.page=null;
  $('printWaiting').textContent=message;$('printWaiting').classList.toggle('loading',!error);
- $('printRetry').hidden=!error;$('printZoom').hidden=true;$('printImages').replaceChildren();
+ $('printRetry').hidden=!error;$('printZoom').hidden=true;if(!keep)$('printImages').replaceChildren();
  $('printTools').hidden=true;$('printResolution').textContent=$('printDetail').textContent='';
  $('printNext').disabled=$('printPrev').disabled=true;
  for(const button of $('printTabs').children)button.disabled=true;
@@ -1163,63 +1654,94 @@ function drawIndex(j){
    if(r.kind==='review')weak++;else joins++;
    const btn=node('button',r.kind);
    const page=(j.files.length>1?numberLabel(index)+' · ':'')+r.page+'–'+(r.page+1);
-   btn.append(node('b','',page),node('span','',({review:'待核对 · 分开',auto:'自动拼合',manual:'手动拼合',forced:'逐对拼合'})[r.kind]),node('small','spacer','查看 ›'));
+   btn.append(node('b','',page),node('span','',({review:'存疑 · 已分开',auto:'自动拼合',manual:'手动拼合',forced:'逐对拼合'})[r.kind]),node('small','spacer','查看 ›'));
    btn.title=r.note;btn.setAttribute('aria-current',String(index===j.index&&r.page===j.n));
-   btn.onclick=()=>gotoPrint(index,r.page,0,r.kind==='review'?'both':'seam');
+   btn.onclick=()=>gotoPrint(index,r.page,0,r.kind==='review'?'adjacent':'after');
    buttons.push(btn)
   }
  }
  const area=$('pairIndex'),y=area.scrollTop;area.replaceChildren(...buttons);area.scrollTop=y;
  const through=j.files.reduce((n,f)=>n+f.checked,0);
  $('scanMeter').value=through;
+ $('reviewHelp').hidden=!weak;
  $('scanSummary').textContent=!j.pairable?'条漫和跨页拆分按单页处理。':
-  (j.done?'已检测 '+through+' 页':'检测中 '+through+'/'+j.total)+' · 拼合 '+joins+' 处 · 待核对 '+weak+' 处'+(marked?' · 单页标记 '+marked:'');
+  (j.done?'已检测 '+through+' 页':'检测中 '+through+'/'+j.total)+' · 拼合 '+joins+' 处'+(weak?' · 存疑 '+weak+' 处':'')+(marked?' · 单页标记 '+marked:'');
  $('resetPairs').disabled=!j.pairable||!j.files.some(f=>Object.keys(f.marks).length);
  printReady(j)
 }
+async function cachedPrint(j,f,n,piece){
+ const {target,strategy,marks,previewToken,...options}=printData(j,f,n);
+ const key=JSON.stringify([f.b.id,options,marks[n],marks[n+1]]);
+ const existing=j.cache.get(key);
+ if(existing&&existing.piece===(piece<0?existing.count-1:piece)){
+  j.cache.delete(key);j.cache.set(key,existing);return {...existing,hit:true}
+ }
+ const token=j.token;
+  const r=await printRequest(j,'render',f,n,piece);
+  await Promise.all(['before','after'].map(async key=>{
+   const im=new Image();im.alt=key==='before'?'原稿':'成品';im.src='data:image/jpeg;base64,'+r[key];r[key]=im;await im.decode()
+  }));
+  if(r.turned){
+   // Undo the baked-in quarter turn only for the wide workbench and seam inspection.
+   const im=r.after,canvas=node('canvas');
+   canvas.width=im.naturalHeight;canvas.height=im.naturalWidth;
+   const ctx=canvas.getContext('2d');ctx.translate(0,canvas.height);ctx.rotate(-Math.PI/2);ctx.drawImage(im,0,0);
+   const upright=new Image();upright.alt='横持阅读效果';upright.src=canvas.toDataURL();await upright.decode();
+   r.after=upright
+  }
+ if(printValid(j)&&j.token===token){
+  j.cache.set(key,r);
+  while(j.cache.size>4)j.cache.delete(j.cache.keys().next().value)
+ }
+ return r
+}
 function gotoPrint(index,n,piece=0,view){
- const j=printJob;if(!j||j.saving)return;
+ const j=printJob;if(!j||j.saving||j.paused||!j.token)return;
  j.index=index;const f=printItem(),len=printLength(f);
  j.n=Math.max(1,Math.min(len,Math.floor(n)||1));j.piece=piece;
  if(view)j.view=view;
  $('printChapter').value=index;$('printPage').max=len;$('printPage').value=j.n;
  $('printCount').textContent='/ '+len;
  const seq=++j.seq;
- if(j.n>f.checked){
+ if(j.n!==1&&j.n>f.checked){
   j.waiting=true;printWait(j,'正在检测这一页之前的拼合顺序…');return
  }
  j.waiting=false;
  if(f.rows.some(r=>r.page===j.n-1&&r.kind!=='review'))j.n--;
  $('printPage').value=j.n;
- printWait(j,j.form.elements.edition.value==='C'?'正在灰度排版…':'正在去网纹、超分并应用制作设置…');
+ printWait(j,j.form.elements.model.value==='off'?'正在排版并应用灰阶…':'正在去网纹、超分并应用制作设置…',false,true);
  drawIndex(j);
  const valid=()=>printValid(j)&&seq===j.seq;
  (async()=>{
-  const r=await printRequest(j,'render',f,j.n,piece);
-  if(!valid())return;
-  await Promise.all(['before','after'].map(async key=>{
-   const im=new Image();im.alt=key==='before'?'原稿':'成品';im.src='data:image/jpeg;base64,'+r[key];r[key]=im;await im.decode()
-  }));
+  const r=await cachedPrint(j,f,j.n,piece);
   if(!valid())return;
   j.page=r;j.ready=true;j.piece=r.piece;
   $('printWaiting').classList.remove('loading');$('printWaiting').textContent='';
-  $('printResolution').textContent=r.size.join(' × ')+(r.hit?' · 已复用':'');
+  $('printResolution').textContent=(r.turned?'横持 · ':'')+r.size.join(' × ')+(r.hit?' · 已复用':'');
   $('printCount').textContent='/ '+len+(r.count>1?' · 分段 '+(r.piece+1)+'/'+r.count:'');
   $('printPrev').disabled=!index&&j.n===1&&!r.piece;
   $('printNext').disabled=index===j.files.length-1&&r.through===len&&r.piece===r.count-1;
   $('printTools').hidden=!j.pairable;
   const candidate=f.rows.find(x=>x.page===j.n);
-  $('printDetail').textContent=r.note+(candidate?.kind==='review'?' · '+candidate.note:'');
+  $('printDetail').textContent=r.note.replace(' · 原始灰度','').replace(' · 原图灰度','').replace(' · 横屏 · 横持阅读',' · 横持阅读')+(candidate?.kind==='review'?' · '+candidate.note:'');
   $('printDetail').title=r.treatment;
   for(const btn of $('printTools').children){
    const m=btn.dataset.decision;
-   btn.disabled=m==='join'&&j.n>=len;
+   const joined=r.through!==j.n;
+   btn.hidden=(m==='join'&&(joined||r.wide||j.n>=len))||(m==='split'&&(!r.wide||r.count>1))||(m==='single'&&r.wide);
+   btn.disabled=false;
+   if(m==='join')btn.textContent='与第 '+(j.n+1)+' 页拼合';
    btn.setAttribute('aria-pressed',String(f.marks[j.n]===m));
-   if(m==='single')btn.textContent=r.through!==j.n?'本页单独排版':'保留单页';
-   if(m==='auto')btn.disabled=!f.marks[j.n]
+   if(m==='single')btn.textContent=joined?'拆开这两页':'保留单页';
+   if(m==='auto')btn.disabled=!f.marks[j.n];
+   if(m==='single'&&f.marks[j.n]==='single')btn.disabled=true
   }
   selectView(j.view);printReady(j)
- })().catch(e=>{if(valid())printWait(j,e.message,true)})
+ })().catch(e=>{
+  if(!valid())return;
+  if(e.message.includes('预览已关闭或超时')){startPreview(j,true);return}
+  printWait(j,e.message,true)
+ })
 }
 function nextPrint(step){
  const j=printJob;if(!j?.ready||j.saving)return;
@@ -1243,12 +1765,21 @@ $('printBox').onkeydown=e=>{
   e.preventDefault();e.stopPropagation();nextPrint(e.key==='ArrowLeft'?-1:1)
  }
 };
-function rescan(j){
+function rescan(j,edited=null,resume=false){
  const round=++j.round,valid=()=>printValid(j)&&round===j.round;
  j.done=false;j.error='';j.pairable=j.form.elements.mode.value!=='strip'&&j.form.elements.layout.value!=='split';
  j.form.elements.pair.disabled=!j.pairable;
- for(const f of j.files){f.rows=[];f.checked=0}
- j.waiting=true;j.seq++;printWait(j,'正在检测相邻页和接缝…');drawIndex(j);
+ for(const f of j.files){
+  if(!j.pairable||j.form.elements.pair.value==='off'){
+   f.rows=j.pairable?Object.entries(f.marks).filter(([,v])=>v==='join').map(([n])=>({page:+n,kind:'manual',note:'手动拼合'})):[];
+   f.checked=printLength(f)
+  }else if(edited===f){
+   // A new mark may release the previous page. Never restart inside a spread.
+   const start=f.rows.some(r=>r.page===j.n-2&&r.kind!=='review')?j.n:Math.max(1,j.n-1);
+   f.rows=f.rows.filter(r=>r.page<start);f.checked=Math.min(f.checked,start-1)
+  }else if(!edited&&(!resume||!f.rows)){f.rows=[];f.checked=0}
+ }
+ gotoPrint(j.index,j.n,j.piece);drawIndex(j);
  (async()=>{
   for(const f of [printItem(),...j.files.filter(item=>item!==printItem())]){
    const len=printLength(f);
@@ -1259,6 +1790,9 @@ function rescan(j){
     if(!valid())return;
     if(!(r.next>f.checked+1))throw Error('拼页检测未完成，请重试。');
     f.rows.push(...r.rows);f.checked=r.next-1;
+    if(f===printItem()&&j.ready&&r.rows.some(row=>row.kind==='review'&&row.page===j.n)){
+     $('printTabs').querySelector('[data-view=adjacent]').hidden=false
+    }
     if(j.waiting&&printItem().checked>=j.n)gotoPrint(j.index,j.n,j.piece);
     drawIndex(j)
    }
@@ -1267,34 +1801,44 @@ function rescan(j){
   if(valid()){j.done=true;drawIndex(j)}
  })().catch(e=>{if(valid()){j.error=e.message;j.seq++;printWait(j,e.message,true)}})
 }
-$('printRetry').onclick=()=>{if(printJob?.token)rescan(printJob)};
+$('printRetry').onclick=()=>{if(printJob)startPreview(printJob,true)};
 $('printTools').onclick=e=>{
  const j=printJob,m=e.target.dataset.decision;if(!m||!j?.ready||j.saving)return;
  const {n}=j,f=printItem();
- if(m==='auto')delete f.marks[n];
+ if(m==='auto'){
+  delete f.marks[n];
+  if(f.splits?.has(n)){if(f.marks[n+1]==='single')delete f.marks[n+1];f.splits.delete(n)}
+ }
  else{
+  if(m==='single'&&j.page.through!==n){
+   f.marks[n+1]='single';(f.splits??=new Set()).add(n)
+  }
   if(m==='join'&&f.marks[n+1]){
    if(!confirm('下一页已有手动标记，确定将它和本页拼在一起？'))return;
-   delete f.marks[n+1]
+   delete f.marks[n+1];f.splits?.delete(n)
   }
   f.marks[n]=m
  }
- j.piece=0;j.view=m==='join'?'seam':'after';rescan(j)
+ f.reviewed=false;j.modified=true;
+ j.piece=0;j.view='after';rescan(j,f)
 };
 $('resetPairs').onclick=()=>{
  const j=printJob;if(!j||j.saving||!confirm('清除此批次的所有手动拼页标记？'))return;
- j.files.forEach(f=>f.marks={});rescan(j)
+ j.files.forEach(f=>{f.marks={};f.reviewed=false;f.splits=new Set()});j.modified=true;rescan(j)
 };
-function syncPrintForm(src,dest){
- for(const control of src.elements){
-  if(!control.name)continue;
-  const target=dest.elements.namedItem(control.name);
-  if(control.type==='checkbox')target.checked=control.checked;else target.value=control.value
+$('printOptions').onchange=$('reuseSR').onchange=e=>{
+ const j=printJob;if(!j||j.saving)return;
+ if(e.target.name==='edition'){resetSuggestion(j);paintToneSummary(j.form,pendingCollection.tuning)}
+ if(e.target.id==='toneChoice'){
+  const i=+e.target.value,t=[...toneDefaults,...(j.saved||[])][i];
+  if(t)adjustTone(t.tuning,null,i);
+  return
  }
-}
-$('printOptions').onchange=e=>{
- const j=printJob;if(!j||!j.token||j.saving)return;
- if(['mode','pair','layout','edition'].includes(e.target.name))rescan(j);
+ j.modified=true;
+ if(['target','strategy'].includes(e.target.name)){printReady(j);return}
+ j.files.forEach(f=>f.reviewed=false);
+ if(!j.token)return;
+ if(['mode','pair','layout'].includes(e.target.name))rescan(j);
  else gotoPrint(j.index,j.n,j.piece)
 };
 $('printOptions').onsubmit=e=>e.preventDefault();
@@ -1302,26 +1846,23 @@ async function openPrint(){
  if(printJob||!pendingCollection)return;
  const plan=pendingCollection;
  if(!$('collectionTitle').value.trim())return notify('请填写书名');
- const files=plan.list,form=$('printOptions'),source=makeForm;
- form.replaceChildren(...Array.from(source.children).map(x=>x.cloneNode(true)));syncPrintForm(source,form);
- const j={files,form,source,send:!!plan?.send,recipient:plan?.recipient,private:!!files[0].b.private,index:0,n:1,piece:0,view:'after',seq:0,round:0,total:files.reduce((s,f)=>s+printLength(f),0)};
- printJob=j;
+ const files=plan.list,form=makeForm;
+ const j={files,form,version:$('editVersion').value,send:plan.send,web:plan.web,private:!!files[0].b.private,index:0,n:1,piece:0,view:'after',seq:0,round:0,total:files.reduce((s,f)=>s+printLength(f),0)};
+ printJob=j;j.cache=new Map();j.form.inert=false;$('editVersion').disabled=false;resetSuggestion(j);showTones(j);presets(j);
  $('printChapter').replaceChildren(...files.map((f,i)=>new Option(numberLabel(i)+'　'+f.label,i)));
  $('printChapter').disabled=files.length===1;$('printPage').value=1;$('printPage').max=printLength(files[0]);
  $('printCount').textContent='/ '+printLength(files[0]);$('scanMeter').max=j.total;
- $('printConfirm').textContent=j.send?'确认制作并发送':'确认并制作全部';
+ $('printConfirm').textContent=j.send?'制作并发送邮件':j.web?'制作后待网页上传':'确认并制作全部';
  $('printSide').scrollTop=0;
- modal('printBox');printWait(j,'准备检测…');
- try{
-  const {token}=await api('preview/open',{});
-  if(!printValid(j)){await api('preview/close',{previewToken:token});return}
-  j.token=token;rescan(j)
- }catch(e){if(printValid(j)){printWait(j,e.message,true);$('printRetry').hidden=true}}
+ modal('printBox');await startPreview(j)
 }
 $('printBox').oncancel=e=>{if(printJob?.saving)e.preventDefault()};
 $('printBox').onclose=()=>{
  const j=printJob;if(!j)return;
- printJob=null;
+ j.cache.clear();j.buffer=null;
+ $('toneName').value='';$('toneChoice').replaceChildren();
+ printJob=null;pendingCollection=null;
+ $('recipientInfo').textContent='';$('collectionTitle').value='';$('editVersion').replaceChildren();
  if(j.token&&!j.committed)api('preview/close',{previewToken:j.token}).catch(()=>{});
  $('printImages').replaceChildren();$('printChapter').replaceChildren();$('pairIndex').replaceChildren();$('printOptions').replaceChildren();
  $('printStatus').textContent=$('scanSummary').textContent=$('printDetail').textContent='';
@@ -1329,16 +1870,19 @@ $('printBox').onclose=()=>{
 };
 $('printConfirm').onclick=async()=>{
  const j=printJob;
- if(!j||!j.ready||!j.done||j.saving||j.error)return;
- j.saving=true;printReady(j);
+ if(!j||!j.ready||!j.done||j.saving||j.error||$('printConfirm').disabled)return;
+ if(j.send&&!confirm('制作后将自动发邮件至 '+j.recipient+'。\n'+(j.form.elements.strategy.value==='split'?'超出附件限额时会拆成多册，每册发送一封邮件。':'将尝试压成一本，超过限额会停止。')+'\n已提交的邮件不能撤回。确认继续？'))return;
+ const old=selectedVersion();
+ if(old&&$('saveVersion').value==='replace'&&!confirm('替换「'+editionLabel(old)+'」？\n新 EPUB 校验成功后才会删除这份旧成品。其他版本和已发送的副本会保留。'))return;
+ j.saving=true;printReady(j);$('printSide').inert=true;
  $('printBack').disabled=$('exitPrint').disabled=true;
  try{
-  syncPrintForm(j.form,j.source);
-  const ok=await commitCollection(j.token,j.pairable);
-  if(ok&&printValid(j)){j.committed=true;$('printBox').close()}
+
+  await commitCollection(j.token,j.pairable)
  }catch(e){if(printValid(j))notify(e.message)}
  finally{
-  $('printBack').disabled=$('exitPrint').disabled=false;j.saving=false;
+  $('printBack').disabled=$('exitPrint').disabled=false;j.saving=false;$('printSide').inert=false;
+  if(j.paused){conceal();$('quitBench').disabled=$('resumeBench').disabled=false}
   if(printValid(j))printReady(j)
  }
 };
@@ -1458,7 +2002,7 @@ $('mailProvider').onchange=()=>{$('mailKey').value='';mailFields()};
 $('smtpSecurity').onchange=()=>{$('smtpPort').value=$('smtpSecurity').value==='ssl'?465:587;$('mailKey').value='';mailFields()};
 for(const id of ['smtpHost','smtpPort','mailFrom'])$(id).oninput=()=>{$('mailKey').value='';mailFields()};
 $('directSetup').onclick=$('openMail').onclick=$('setupForSend').onclick=async()=>{
- const owner=$('directBox').open?$('directBox'):$('locations').open?$('locations'):($('preferenceBox').open?$('preferenceBox'):$('collectionBox'));
+ const owner=$('directBox').open?$('directBox'):$('locations').open?$('locations'):($('preferenceBox').open?$('preferenceBox'):$('printBox'));
  const data=await api('mail-settings');
  if(!owner.open)return;
  savedMail=data;
@@ -1491,7 +2035,7 @@ async function saveMail(clear){
  try{
   await api('mail-settings',data);
   $('mailBox').close();
-  if(plan?.send&&$('collectionBox').open)await updateRecipient(plan);
+  if(plan?.send&&$('printBox').open)await updateRecipient(plan);
   if(directJob&&$('directBox').open)await loadDirect();
   notify(clear?'已清除发送设置':'设置已保存，未发送邮件')
  }finally{
@@ -1501,3 +2045,209 @@ async function saveMail(clear){
 }
 $('mailSave').onclick=()=>saveMail(false);
 $('mailClear').onclick=()=>saveMail(true);
+
+function recipeModel(opts){
+ return opts.edition==='C'&&!opts.clean?'off':opts.model||'anime'
+}
+function modelName(m){
+ return ({off:'不超分',fast:'OpenComic 快速 2×',balanced:'OpenComic 均衡 2×',cugan:'Real-CUGAN SE 2× 降噪 3'})[m]||'Anime4K 2×'
+}
+async function queueBuild(data,valid){
+ const req={...data,queueUI:true};
+ let r=await api('collection',req);
+ if(r.ok)return true;
+ if(!valid())return false;
+ if(r.overlap){
+  const list=data.chapters.filter((_,k)=>!r.overlap.includes(k));
+  const labels=r.overlap.map(k=>data.chapters[k].label);
+  if(!confirm('已在队列中：'+labels.slice(0,4).join('、')+'。\n仅加入其余 '+list.length+' 章，另存为一本？'))return false;
+  req.chapters=list
+ }else if(r.versionProof){
+  if(!confirm('这些章节已在队列中。\n已有任务 · '+modelName(r.prior)+'\n本次任务 · '+modelName(r.model)+'\n保留已有任务，再排队另存新版本？'))return false;
+  req.versionProof=r.versionProof
+ }else throw Error('排队失败，请检查所选章节。');
+ if(!valid())return false;
+ r=await api('collection',req);
+ if(!r.ok)throw Error('队列已变化，请核对后重试。');
+ return true
+}
+const qBox=$('queueBox'),qList=$('queueList'),qBadge=$('queueCount'),qNotice=$('queueNotice');
+let queueSeq=0,queueLast=0,queueBusy=false,dragKey='',queueStamp='';
+const qGroups=[
+ ['当前任务',['running']],['等待中',['waiting']],['需要处理',['offline','locked','confirm','failed']],['结束记录',['cancel','done']]
+].map(([title,states],i)=>{
+ const section=node(i===3?'details':'section'),heading=node(i===3?'summary':'h3'),list=node('div','qRows');
+ section.hidden=true;section.append(heading,list);qList.append(section);
+ return {title,states,section,heading,list}
+});
+function resetPanel(){
+ dragKey='';queueStamp='';qNotice.textContent='';qList.scrollTop=0;
+ for(const g of qGroups){g.list.replaceChildren();g.section.hidden=true;g.section.open=false}
+}
+function clearQueue(){
+ queueSeq++;queueBusy=false;resetPanel();qBadge.hidden=true;qBadge.textContent=''
+}
+function qRange(j){
+ return j.labels.length>1?j.labels[0]+' 至 '+j.labels.at(-1)+' · '+j.labels.length+' 章':j.labels[0]
+}
+function dragEnd(){
+ dragKey='';
+ qList.querySelectorAll('[data-drop]').forEach(el=>delete el.dataset.drop)
+}
+function bindOrder(row,j){
+ const handle=node('span','qRank');
+ handle.title='拖动调整顺序';handle.draggable=true;
+ handle.ondragstart=e=>{
+  if(queueBusy&&queueBusy!=='poll'){e.preventDefault();return}
+  dragKey=j.key;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','↕')
+ };
+ handle.ondragend=dragEnd;
+ row.ondragover=e=>{
+  if(!dragKey||j.key===dragKey)return;
+  e.preventDefault();e.dataTransfer.dropEffect='move';
+  const r=row.getBoundingClientRect();
+  row.dataset.drop=e.clientY>r.top+r.height/2?'after':'before'
+ };
+ row.ondragleave=e=>{if(!row.contains(e.relatedTarget))delete row.dataset.drop};
+ row.ondrop=e=>{
+  if(!dragKey||j.key===dragKey)return;
+  e.preventDefault();e.stopPropagation();
+  const key=dragKey,after=row.dataset.drop==='after';
+  dragEnd();updateQueue('move',{key},{target:j.key,after})
+ };
+ row.prepend(handle)
+}
+async function queueWork(j){
+ const shelf=mode,epoch=rev;
+ await refresh();
+ if(mode!==shelf||epoch!==rev||!qBox.open)return;
+ const b=books.find(x=>x.id===j.owner);
+ if(!b)return notify('作品已移出当前书架。');
+ qBox.close();if(!activeWork()?.books.some(x=>x.id===b.id))enterWork(b)
+}
+function queueRow(j){
+ const row=node('div','qItem'),body=node('div','qBody'),tools=node('div','qTools');
+ row.dataset.key=j.key;row.dataset.state=j.status;row.append(body,tools);
+ const done=['done','cancel','failed'].includes(j.status);
+ const op=j.web?'网页上传':j.kind==='direct'?'邮件直发':j.account?'制作并发邮件':'';
+ const meta=[qRange(j),op,j.method,j.limit].filter(Boolean).join(' · ');
+ const name=node('b','qTitle',j.title);
+ body.append(name,node('small','qMeta',meta));
+ function tool(label,id,hint=label){
+  const button=node('button','',label);
+  button.dataset.action=id;button.title=hint;button.setAttribute('aria-label',hint+' · '+j.title);
+  button.onclick=()=>id==='web'?webResult(row.job).catch(e=>notify(e.message)):id==='view'?queueWork(row.job):updateQueue(id,row.job);
+  tools.append(button);return button
+ }
+ if(j.status==='waiting'){
+  bindOrder(row,j);
+  tool('↑','up','上移');tool('↓','down','下移');tool('暂缓','hold','暂缓这项，让后面的任务先做')
+ }
+ if(j.status==='running'){
+  tool('暂停','pause');tool('停止','stop');
+  const bar=node('progress','qMeter');bar.setAttribute('aria-label','原稿处理进度');
+  row.append(bar)
+ }
+ if(j.status==='confirm'&&!j.pending)tool('核对并继续','resume');
+ if(['waiting','offline','locked','confirm'].includes(j.status))tool('取消','cancel');
+ if(j.web&&j.status==='done')tool('网页上传','web');
+ else if(j.status==='done')tool('查看作品','view');
+ if(done){
+  tool('×','dismiss','清除记录，保留成品');
+  if(j.finished)name.append(node('time','',new Date(j.finished*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})))
+ }
+ row.append(node('div','qState'),node('small','qReceipt'));
+ return row
+}
+function updateRow(row,j,i,count){
+ row.job=j;
+ const find=id=>row.querySelector('[data-action="'+id+'"]');
+ const state=row.querySelector('.qState'),receipt=row.querySelector('.qReceipt');
+ const set=(el,text)=>{if(el.textContent!==text)el.textContent=text};
+ const toggle=(button,label,id,hint=label)=>{
+  set(button,label);button.dataset.action=id;button.title=hint;
+  button.setAttribute('aria-label',hint+' · '+j.title);button.onclick=()=>updateQueue(id,row.job)
+ };
+ let note=j.web&&j.status==='done'?j.text+' · 网页需手动提交':j.text;
+ if(j.status==='waiting'){
+  set(row.querySelector('.qRank'),String(i+1).padStart(2,'0'));
+  find('up').disabled=i===0;find('down').disabled=i===count-1;
+  const hold=find('hold')||find('release');
+  if(j.held)toggle(hold,'继续','release');
+  else toggle(hold,'暂缓','hold','暂缓这项，让后面的任务先做');
+  note=j.held?'已暂缓，后面的任务可先制作':''
+ }else if(j.status==='running'){
+  const bar=row.querySelector('progress'),pause=find('pause')||find('continue');
+  const m=j.meter;
+  bar.hidden=!m;pause.hidden=!m||j.stopping;
+  if(m){
+   bar.max=m.total;bar.value=m.done;
+   const timing=j.text.match(/预计还需约 (.+)$/);
+   const chapter=j.labels.length>1?j.text.match(/^制作第 [^·]+/)?.[0]:'';
+   const detail=j.stopping?'正在停止':j.paused?'已暂停，后续任务等待继续':j.pausing?'将在当前步骤结束后暂停':timing?'原稿剩余约 '+timing[1]:m.done===m.total?'原稿处理完毕':'正在处理原稿';
+   note=[chapter,m.done+' / '+m.total+' 页',Math.floor(m.done*100/m.total)+'%',detail].filter(Boolean).join(' · ');
+   if(j.pausing||j.paused)toggle(pause,'继续','continue');
+   else toggle(pause,'暂停','pause','在安全位置暂停制作')
+  }else if(j.stopping)note='正在停止 · '+note;
+  find('stop').disabled=!!j.stopping
+ }else if(j.status==='cancel')note='已取消 · 已保存的成品和已提交的邮件保留';
+ set(state,note);
+ set(receipt,j.sent.length||j.pending?'服务器已接受 '+j.sent.length+' 册'+(j.pending?' · 第 '+j.pending+' 册结果不明，请核对已发送邮件，未自动重发。':''):'')
+}
+function renderQueue(r){
+ const stamp=JSON.stringify(r);
+ if(stamp===queueStamp||dragKey)return;
+ const initial=!queueStamp,focus=document.activeElement;
+ const hadActive=!!qList.querySelector('[data-state=running],[data-state=waiting]');
+ const waiting=r.jobs.filter(x=>x.status==='waiting');
+ qNotice.textContent=r.blocked?'其他任务占用中，若已暂停请先回原书架继续':!r.jobs.length?'还没有制作或发送任务':waiting.length>1?'拖动序号或用箭头调整等待顺序':'';
+ for(const [index,g] of qGroups.entries()){
+  const items=r.jobs.filter(j=>g.states.includes(j.status));
+  if(index===3)items.sort((a,b)=>(b.finished||b.created)-(a.finished||a.created));
+  g.section.hidden=!items.length;
+  if(index===3&&items.length===r.jobs.length&&(initial||hadActive))g.section.open=true;
+  g.heading.textContent=g.title+(index===0?'':' · '+items.length);
+  const rows=new Map(Array.from(g.list.children,row=>[row.dataset.key,row]));
+  const keep=new Set(items.map(j=>j.key));
+  for(const [key,row] of rows)if(!keep.has(key))row.remove();
+  items.forEach((j,i)=>{
+   let row=rows.get(j.key);
+   if(row&&row.dataset.state!==j.status){row.remove();row=null}
+   if(!row)row=queueRow(j);
+   if(row!==g.list.children[i])g.list.insertBefore(row,g.list.children[i]||null);
+   updateRow(row,j,i,items.length)
+  })
+ }
+ if(focus?.isConnected&&qList.contains(focus)&&focus!==document.activeElement)focus.focus({preventScroll:true});
+ queueStamp=stamp
+}
+async function updateQueue(action='',job=null,extra={}){
+ if((queueBusy&&(queueBusy!=='poll'||!action))||dragKey)return;
+ const shelf=mode,seq=++queueSeq,req={mode:shelf,action,key:job?.key,...extra};
+ queueBusy=action||'poll';
+ try{
+  if(action==='resume'){
+   const a=await api('recipient');
+   if(shelf!==mode||seq!==queueSeq||!qBox.open)return;
+   if(!a.address)throw Error('请先配置邮箱。');
+   if(!confirm('从 '+a.sender+' 发送至 '+a.address+'\n已接受 '+job.sent.length+' 册，继续提交剩余附件？'))return;
+   req.address=a.address;req.sender=a.sender
+  }
+  if(['cancel','stop'].includes(action)){
+   const verb=action==='stop'?'在安全位置停止':'取消';
+   if(!confirm(verb+'《'+job.title+'》的任务？\n'+qRange(job)+'\n已保存的成品和已提交的邮件会保留。'))return
+  }
+  const r=await api('print-jobs',req);
+  if(shelf!==mode||seq!==queueSeq)return;
+  const count=r.jobs.filter(j=>['waiting','running'].includes(j.status)).length;
+  qBadge.hidden=!count;qBadge.textContent=count||'';
+  if(action||qBox.open&&qList.querySelector('[data-state=running]')&&!r.jobs.some(j=>j.status==='running'))refresh();
+  queueLast=Date.now();
+  if(qBox.open)renderQueue(r)
+ }catch(e){if(shelf===mode&&seq===queueSeq&&(action||qBox.open))notify(e.message)}
+ finally{if(seq===queueSeq)queueBusy=false}
+}
+$('queueBtn').onclick=()=>{modal('queueBox');updateQueue()};
+qBox.onclose=()=>{if(!qBox.open)resetPanel()};
+document.addEventListener('visibilitychange',()=>{if(qBox.open&&!document.hidden)updateQueue()});
+setInterval(()=>{if((qBox.open||!document.hidden)&&Date.now()-queueLast>(qBox.open?950:3500))updateQueue()},1100);

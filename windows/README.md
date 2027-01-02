@@ -1,6 +1,32 @@
 # 墨架 · Windows x64 预览版
 
-本版基于墨架社区版 2.1.17，面向 Windows 10 22H2 和 Windows 11 的 x64 电脑。安装程序在 macOS 上交叉编译，已通过 Windows 自动构建与自检。请先试用样书，暂时保留原书库和备份。
+## Windows 2.1.29 · 自选安装目录与卸载（预览版）
+
+1. 退出旧版，打开完整的 Windows x64 EXE。安装程序已包含运行文件，安装时无需再下载墨架。系统仍需 .NET Framework 4.8、WebView2 和 Visual C++ x64 运行库。
+2. 在「安装位置」输入完整路径或点「浏览」。选盘符或非空目录时，会建议使用 InkShelf 子目录。确定框内路径和可用空间后点「安装墨架」。请选可写的本地空目录或原安装目录，并预留 1.5 GB。完成后点「打开目录」可查看文件。下次安装会优先显示上次登记且仍存在的位置。
+3. 旧版默认在 `%LOCALAPPDATA%\Programs\InkShelf\WindowsPreview`。换盘安装会让桌面快捷方式指向新版，旧目录仍保留。同一目录升级后，旧文件保留在旁边的 `stage-*.old` 中。确认数据和新版正常前请保留备份。
+4. 要让以后加入的漫画存到其他盘，打开「设置 → 存储位置」选择文件夹并设为默认。修改程序目录不会搬迁旧书。个人数据目录仍为 `%LOCALAPPDATA%\InkShelfCommunity`，其中 `catalog.ink` 是加密索引，`本机书库` 是原本机存储。不要删除这些文件或凭据。
+5. 退出墨架，在 Windows「设置 → 应用 → 已安装的应用」（Windows 10 为「应用和功能」）中找到墨架卸载，也可双击对应程序目录的 `Uninstall.exe`。卸载只针对这份程序，保留书库、索引、密钥、缓存、个人设置、其他版本、用户新增和改过的文件。旧版没有此入口，可先原位升级。
+
+包含 2.1.28 的点击导入修复。安装包未签名，尚待 Windows 实机验证安装、升级、快捷方式、系统卸载入口及原生文件选择窗口。
+
+## Windows 2.1.28 · 点击加入书架（预览版）
+
+从「＋ 加入书架」确认目标书架，再点「选择或拖入漫画」或「选择图片文件夹」。选好后核对章节，点「导入到秘密书架」或「导入到普通书架」。取消系统选择时保留原选择。也可以直接拖入。旧版遇到自动返回普通书架时，可先拖入，再检查目标书架。
+
+本次修正系统文件选择器抢走焦点时误关秘密书架导入框的问题，涵盖从普通书架打开导入框后改选秘密书架的情况。普通切换应用的保护仍生效。已在隔离库模拟窗口失焦和恢复，并验证文件入库。Windows x64 安装包未签名，系统文件选择器仍待 Windows 实机复测。Mac 公开版仍为 2.1.17。
+
+## 2.1.27 更新
+
+在「设置 → 阅读、超分与制作」或[制作工作台](../docs/images/InkShelf-workbench.png)查看「基础调色」下方的说明。切换预设、优化、撤销或拖动滑杆后，说明会同步显示基础效果和非零微调。归零仍保留基础调色。[使用手册](../docs/guide.md)
+
+Windows x64 仍为未签名预览版。此次在 Mac 上交叉编译，尚未在 Windows 实机验收。
+
+本版修复了大文件压缩或分册后制作失败的问题。安装修复版后，旧任务请重新选章并核对制作设置。此项尚待 Windows 实机复测。
+
+本版的[制作工作台](../docs/guide.md)支持一键优化、灰阶微调、墨水屏模拟、修正拼页和版本选择。章节列表另有「直接制作」，跳过预览并另存 EPUB。首页和详情页的右上角都使用无底色图标。点书脊图标可切换书架。公开的 2.1.17 安装包尚未包含这些功能。新增功能尚待 Windows 桌面实测。
+
+已发布的 2.1.17 预览版基于同版墨架社区源码，面向 Windows 10 22H2 和 Windows 11 的 x64 电脑。安装程序在 macOS 上交叉编译，已通过 Windows 自动构建与自检。请先试用样书，暂时保留原书库和备份。
 
 ## 2.1.17 图片文件夹导入
 
@@ -18,10 +44,10 @@
 
 ## 安装和试读
 
-1. 在 Windows 上运行 **InkShelf-Setup-x64.exe**。这是未签名预览版。请核对来源及文件校验值，遇到安全拦截请停止安装。无需关闭安全软件。
-2. 预留约 1.5 GB 可用空间。安装到当前用户的应用文件夹，创建桌面快捷方式。安装程序自带 Python、EPUBCheck 所需 Java、阅读与图像处理依赖、超分模型和虚构样书。系统需要 .NET Framework 4.8、[Microsoft Edge WebView2 运行时](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) 和 [Microsoft Visual C++ x64 运行库](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170)。
+1. 在 Windows 上运行 **InkShelf-Kindle-2.1.29-Windows-x64-preview.exe**。这是未签名预览版。请核对来源及文件校验值，遇到安全拦截请停止安装。无需关闭安全软件。
+2. 预留约 1.5 GB 可用空间。确认「安装位置」后安装，创建桌面快捷方式。安装程序自带 Python、EPUBCheck 所需 Java、阅读与图像处理依赖、超分模型和虚构样书。系统需要 .NET Framework 4.8、[Microsoft Edge WebView2 运行时](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) 和 [Microsoft Visual C++ x64 运行库](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170)。
 3. 安装程序在临时目录检查书架、中文转换、图像读写、CPU 超分、加密阅读和 EPUB 校验。未通过会停止安装。通过后，首次使用可点「打开墨架」。如需迁入已有书库，请在第一次启动前点「迁入已有书库」。
-4. 点击「显示样书」，选择「山野之间」，勾选章节试做 EPUB。测试不需要邮箱或 AI。可按 Ctrl+O 临时打开漫画，按 Ctrl+, 进入设置，阅读时按 F 切换全屏。Ctrl+R 回到普通书架。
+4. 点击「显示样书」，选择「山野之间」，勾选章节试做 EPUB。测试不需要邮箱或 AI。可按 Ctrl+O 临时打开漫画，按 Ctrl+, 进入设置，阅读时按 F 切换全屏。Ctrl+R 隐藏秘密书架。工作台内可选择继续编辑或返回普通书架。
 5. 在「存储位置」选择本机、同步文件夹或已映射的网络驱动器。同步文件应先下载到本机。不要让两台电脑同时改同一书库，网络驱动器上的访问权限由系统控制。
 
 ## 加密和迁移
@@ -65,7 +91,7 @@ cd "$env:LOCALAPPDATA\Programs\InkShelf\WindowsPreview"
 .\python\python.exe -I -B -X utf8 .\app\selfcheck.py
 ~~~
 
-程序目录为 %LOCALAPPDATA%\Programs\InkShelf\WindowsPreview。升级时旧版程序目录会在同级保留为 stage-*.old。退出应用后，可移除桌面快捷方式和不再使用的程序目录。个人书库索引位于 %LOCALAPPDATA%\InkShelfCommunity，书库和凭据不随程序删除。请先备份，密钥丢失可能导致加密书库不可恢复。
+旧版默认程序目录为 %LOCALAPPDATA%\Programs\InkShelf\WindowsPreview。升级时旧版程序目录会在同级保留为 stage-*.old。2.1.29 起，优先使用系统卸载入口或程序目录的 Uninstall.exe。个人书库索引位于 %LOCALAPPDATA%\InkShelfCommunity，书库和凭据不随程序删除。请先备份，密钥丢失可能导致加密书库不可恢复。
 
 ## 源码构建
 
@@ -76,3 +102,19 @@ python windows/build.py
 ~~~
 
 Windows 版使用 Microsoft WebView2 SDK 1.0.3537.50、Python 3.14.11 嵌入式运行时、PyMuPDF 1.27.2.3、OpenComic 的 Windows x64 推理程序与 V4 去纹及 V3 超分模型。具体依赖见 wheels.json 和构建脚本。上游许可见 WebView2-LICENSE.txt、WebView2-NOTICE.txt、python/LICENSE.txt、app/packages 下各发行包的许可文件、app/opencomic 和 THIRD_PARTY.md。源码按 AGPL-3.0-only 提供。安装包继续以未签名的预览版提供。
+
+### 可选安装 Real-CUGAN SE
+
+社区版源码不捆绑此工具。使用 Anime4K 无需额外安装。要启用新模型，从[上游 20220728 发布页](https://github.com/nihui/realcugan-ncnn-vulkan/releases/tag/20220728)取得对应平台的压缩包。把 `realcugan-ncnn-vulkan.exe` 和同级的 `models-se` 文件夹放进 `%LOCALAPPDATA%\InkShelfCommunity\realcugan`，保留模型文件 `up2x-denoise3x.param` 和 `up2x-denoise3x.bin`。请使用原版文件，应用会核对校验值。工具缺失或运行失败时请选择 Anime4K。无需关闭系统安全功能。
+
+打开「设置 → 阅读、超分与制作」选择模型和体积策略。右上角列表按钮打开「制作队列」。处理原稿时可暂停，等待项可暂缓或拖动序号调序。阅读器已禁用翻页时的图片选中高亮。Windows 安装及 GPU 运行仍待实机验证。
+
+两个书架共用本机安装的模型。秘密书架无需另装，支持提前超分、工作台预览和制作。请将应用数据与临时目录保留在本机。旧版失败任务请重新选章，软件不会推测或重放已丢失的设置。
+
+## 2.1.24 更新
+
+点「直接发送」或「制作并发送」先选方式。网页方式在默认浏览器打开官网，临时文件由文件资源管理器定位，手动上传后回墨架清理。只有明确选择邮件才通过邮箱提交。阅读时按 F 进入漫画全屏，Esc 返回，在阅读设置中选择比例和纵向微调。[操作说明](../docs/guide.md) 本版 Windows 原生窗口和网页交接仍待实机验证。
+
+## 2.1.26 更新
+
+在「设置 → 阅读、超分与制作 → EPUB 制作默认值」分别选超分算法、基础调色和微调预设。工作台点「一键优化」即可按模拟墨水屏评估整批，最多分析 96 页。滑杆归零保留基础调色。新增「深墨」供淡线原稿使用。[操作说明](../docs/guide.md) OpenComic 依赖可用的 Vulkan 驱动，本次尚未在 Windows 实机复验。

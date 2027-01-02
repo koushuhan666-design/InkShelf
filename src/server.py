@@ -1,4 +1,5 @@
 """InkShelf, started and stopped by the companion window."""
+import errno, subprocess
 import os, sys, time, json, sqlite3, io, secrets, shutil, uuid, re, threading, tempfile, hashlib
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -17,8 +18,10 @@ HOME.mkdir(exist_ok=True,parents=True)
 v4.cache=HOME/'cache-v4'
 app=Flask(__name__,static_folder=None)
 app.config['MAX_CONTENT_LENGTH']=4*1024**3
+import ink_jobs,cugan
 run=ThreadPoolExecutor(1)
 changes=threading.RLock()
+print_queue=ink_jobs.Queue(sys.modules[__name__])
 key=secrets.token_urlsafe(30)
 port=0
 unlocked={}
@@ -178,6 +181,7 @@ def init(secret=None, *, native_windows=False):
     sql('create table if not exists protected_ids(id text primary key)')
     sql('insert or ignore into protected_ids select id from books where private=1 and demo=0')
     sql('create table if not exists workflow(id integer primary key, prefs text)')
+    sql('create table if not exists tones(shelf text, name text, edition text, tuning text, primary key(shelf,name))')
     sql('create table if not exists appearance(id integer primary key, theme text)')
     sql('create table if not exists hidden_chapters(member text,a integer,z integer,primary key(member,a,z))')
     sql('create table if not exists removed_works(member text primary key, batch text, removed real)')
@@ -185,6 +189,8 @@ def init(secret=None, *, native_windows=False):
     sql('''create table if not exists submissions(
         recipient_key text, member text, first_page integer, last_page integer, stamp integer, partial integer,
         primary key(recipient_key,member,first_page,last_page))''')
+    print_queue.restore()
+
 def check_name(s):
     if not isinstance(s,str) or not s.strip():raise Problem('请填写书名。')
     return s.strip()[:100]
@@ -696,7 +702,7 @@ def chapter_visibility(i):
         if sorted(x['id'] for x in members)!=sorted(d.get('members',[])):
             raise Problem('文件版本已变化，请刷新后重试。')
         for x in members:
-            if x['status'] in ('排队中','制作中') or _sr_state['active']:raise Problem('请等待处理结束后再试。')
+            if x['status'] in ('排队中','制作中') or any(x['id'] in j['ids'] and j['status'] in ink_jobs.active for j in print_queue.jobs()) or _sr_state['active']:raise Problem('请等待处理结束后再试。')
             if (a,z) not in chapter_bounds(x):raise Problem('各版本的章节范围不一致，请先解除关联。')
         with connect() as c:
             for x in members:
@@ -718,7 +724,7 @@ def remove_output(i):
             or f.get('members',[])!=d.get('members',[])):
             raise Problem('成品或包含的章节已变化，请重新确认。')
         ids=set(f.get('members',[]))|{i}
-        if _sr_state['active'] or any(book(j)['status'] in ('制作中','排队中') for j in ids):
+        if _sr_state['active'] or any(book(j)['status'] in ('制作中','排队中') or any(j in a['ids'] and a['status'] in ink_jobs.active for a in print_queue.jobs()) for j in ids):
             raise Problem('请等待处理结束后再删除成品。')
         asset=output_asset(b,f)
         path=asset.file if isinstance(asset,vault.Asset) else asset
@@ -763,7 +769,7 @@ def remove_work(i):
         requested=request.json.get('members')
         if not isinstance(requested,list) or sorted(ids)!=sorted(requested):
             raise Problem('作品内容已变化，请刷新后重新确认。')
-        if _sr_state['active'] or any(x['status'] in ('排队中','制作中') for x in group):
+        if _sr_state['active'] or any(x['status'] in ('排队中','制作中') or any(x['id'] in j['ids'] and j['status'] in ink_jobs.active for j in print_queue.jobs()) for x in group):
             raise Problem('请等待制作、发送或超分完成。')
         batch=uid();stamp=time.time()
         with connect() as c:
@@ -805,7 +811,9 @@ def books():
         for h in sql('select * from submissions where recipient_key=?',destination_key(address)):
             if private_map.get(h['member'])==private:
                 sent.setdefault(h['member'],[]).append([h['first_page'],h['last_page'],h['stamp'],h['partial']])
+    paused_books=print_queue.paused_books(private) if any(r['status']=='制作中' for r in rows) else {}
     for r in rows:
+        if r['id'] in paused_books:r['progress']=paused_books[r['id']]
         r['sealed']=bool(r['private'] and not r['demo'])
         if not r['demo'] and not r['private']:
             r['sealed']=bool(sql('select id from protected_ids where id=?',r['id']))
@@ -858,11 +866,15 @@ def books():
                     if b and u<=pos['page']<=v and pos['stamp']>b['stamp']:
                         b.update(stamp=pos['stamp'],read=a+round((pos['page']-u)*(z-a)/max(1,v-u)))
     return dict(books=rows,removed=removed_list(private,demos),defaults=workflow_defaults(),readerVersion=version,locations=locs,demos=demos,manualAI=opts['manualAI'],visionEnabled=opts['enabled'],visionProvider=opts['provider'],visionBase=opts['base'],autoAI=dict(sfw=opts['aiSfw'],nsfw=opts['aiNsfw']),autoQueries=dict(sfw=opts['autoSfw'],nsfw=opts['autoNsfw']))
-WORKFLOW_DEFAULTS=dict(edition='A',mode='rtl',pair='auto',layout='auto',target='web',quality=95,
-                       trim=True,fill=True,review=False,sr='anime',srTone='follow',direction='auto',spread='single')
+WORKFLOW_DEFAULTS=dict(strategy='compress',model='anime',edition='A',mode='rtl',pair='auto',layout='auto',target='web',quality=95,
+                       trim=True,fill=True,sideways=True,review=False,autoTone=True,tuning=[0,0,0,0],sr='anime',srTone='follow',direction='auto',spread='single')
 def workflow_defaults():
     row=sql('select prefs from workflow where id=1')
-    return {**WORKFLOW_DEFAULTS,**(json.loads(row[0]['prefs']) if row else {})}
+    stored=json.loads(row[0]['prefs']) if row else {}
+    if 'strategy' not in stored and stored.get('target')=='mail':stored['strategy']='split'
+    if not stored:return dict(WORKFLOW_DEFAULTS,edition='C',tuning=[3,3,5,4])
+    if stored.get('edition')=='C' and 'tuning' not in stored:stored.update(model='off',autoTone=False)
+    return {**WORKFLOW_DEFAULTS,**stored}
 
 @route('workflow','POST')
 def set_workflow():
@@ -873,7 +885,7 @@ def set_workflow():
     opts={k:data.get(k,v) for k,v in WORKFLOW_DEFAULTS.items()}
     build_options(opts)
     if (opts['direction'] not in ('auto','ltr','rtl','scroll','vertical') or opts['spread'] not in ('single','double')
-        or opts['srTone'] not in ('follow',*sr_store.TONES) or opts['sr'] not in sr_store.METHODS or any(type(opts[k]) is not bool for k in ('trim','fill','review'))):abort(400)
+        or opts['srTone'] not in ('follow',*sr_store.TONES) or opts['sr'] not in sr_store.METHODS or any(type(opts[k]) is not bool for k in ('trim','fill','sideways','review','autoTone'))):abort(400)
     with connect() as c:
         c.execute('insert or replace into reader_preference values(1,?)',(version,))
         c.execute('insert or replace into workflow values(1,?)',(json.dumps(opts),))
@@ -994,6 +1006,14 @@ def page(i,n):
     src=folder(b)/b['source']
     return send_file(reader.jpeg(src,n),mimetype='image/jpeg')
 reading={}
+def spread_flags(z):
+    spreads=[];turned=[]
+    if 'book.opf' in z.namelist() and z.getinfo('book.opf').file_size<4000000:
+        for tag,number in re.findall(rb'<itemref id="ink-(wide|turned)-(\d{1,7})"',z.read('book.opf')):
+            spreads.append(int(number))
+            if tag==b'turned':turned.append(int(number))
+    return spreads,turned
+
 def open_read(src,title,identity,private=None):
     if not src.is_file():raise Problem('未找到原稿，请检查存储位置。')
     try:count,_,rtl=reader.info(src)
@@ -1020,7 +1040,12 @@ def open_read(src,title,identity,private=None):
             settings.update(direction=defaults['direction'],layout=defaults['spread'])
     detected=enrich.reading_style(src,series+' '+title)
     offset=sql('select frac from offsets where key=?',identity)
-    return dict(id=code,title=title,stamp=prev[0]['stamp'] if prev else 0,frac=offset[0]['frac'] if offset else 0,toc=enrich.parse(src).get('toc',[]),pages=count,rtl=rtl,kind=src.suffix[1:].upper(),
+    spreads=[];turned=[]
+    if src.suffix.lower()=='.epub':
+        try:
+            with vault.archive(src) as z:spreads,turned=spread_flags(z)
+        except (OSError,ValueError,KeyError):pass
+    return dict(spreads=spreads,turned=turned,id=code,title=title,stamp=prev[0]['stamp'] if prev else 0,frac=offset[0]['frac'] if offset else 0,toc=enrich.parse(src).get('toc',[]),pages=count,rtl=rtl,kind=src.suffix[1:].upper(),
                 page=min(count,prev[0]['page']) if prev else 1,settings=settings,detected=detected)
 @route('local','POST')
 def local_file():
@@ -1036,7 +1061,9 @@ def start_reader(i):
         src=output_asset(b,record)
     else:src=folder(b)/b['source']
     if src.is_symlink():abort(404)
-    return open_read(src,b['title'],i+(':'+name if name else ''),i if b['private'] else None)
+    result=open_read(src,b['title'],i+(':'+name if name else ''),i if b['private'] else None)
+    if name and record.get('spreads') is not None:result.update(spreads=record['spreads'],turned=record.get('turned',[]))
+    return result
 def session(code,closing=False):
     entry=reading.get(code)
     if not entry:abort(404)
@@ -1139,6 +1166,9 @@ def sr_plan(d):
     if tone not in sr_store.TONES:abort(400)
     pages=[];stores={};proof=hashlib.sha256(f'{method}:{tone}'.encode())
     for src,first,last in portions:
+        if method=='cugan':
+            try:cugan.check(HOME)
+            except cugan.ModelError as e:raise Problem(str(e))
         if src not in stores:stores[src]=sr_store.Store(src)
         store=stores[src]
         proof.update(f'{store.version}:{first}:{last};'.encode())
@@ -1168,6 +1198,8 @@ def run_sr(pages,method,tone):
                     reason='显卡超分未完成，请检查 Vulkan 驱动和运行库，或切换至 Anime4K'
                     break
                 failed+=1
+            except cugan.ModelError as e:
+                reason=str(e);break
             except BufferError:
                 reason='本机空间不足，请清理空间后重试';break
             except OSError:
@@ -1228,7 +1260,7 @@ def position(code):
         sql('''insert into reading_modes values(?,?,?,?) on conflict(key) do update set
             direction=excluded.direction,layout=excluded.layout,stamp=excluded.stamp where excluded.stamp>=reading_modes.stamp''',
             identity,local.get('direction','auto'),local.get('layout','single'),stamp)
-    shared={k:local[k] for k in ('paper','light','magnify','fit') if k in local}
+    shared={k:local[k] for k in ('paper','light','magnify','fit','stretchY') if k in local}
     sql('insert into view_settings values(1,?,?) on conflict(id) do update set opts=excluded.opts,stamp=excluded.stamp where excluded.stamp>=view_settings.stamp',json.dumps(shared),stamp)
     sql('insert into offsets values(?,?,?) on conflict(key) do update set frac=excluded.frac,stamp=excluded.stamp where excluded.stamp>=offsets.stamp',identity,max(0,min(1,float(d.get('frac',0)))),stamp)
     if d.get('closed'):reading.pop(code,None)
@@ -1238,7 +1270,7 @@ def edit(i):
     with changes:
         b=book(i);d=request.json
         if d.get('mode') not in ('sfw','nsfw'):abort(400)
-        if b['status'] in ['制作中','排队中']:raise Problem('请等制作完成后修改。')
+        if b['status'] in ['制作中','排队中'] or any(i in j['ids'] and j['status'] in ink_jobs.active for j in print_queue.jobs()):raise Problem('请先完成或取消相关任务。')
         title=check_name(d.get('title'))
         if not isinstance(d.get('series'),str):abort(400)
         try:part=max(0,min(9999,int(d.get('part') or 0)))
@@ -1263,6 +1295,7 @@ def edit(i):
             sql('insert or replace into descriptions values(?,?)',i,json.dumps(info))
         if not b['demo'] and b['private']:
             sql('insert or ignore into protected_ids values(?)',i)
+        if bool(b['private'])!=(d['mode']=='nsfw'):print_queue.release_history(i)
         sql('update books set title=?,series=?,private=? where id=?',title,d['series'].strip()[:80],int(d['mode']=='nsfw'),i)
         unlocked.pop(i,None);cover_keys.pop(i,None);cover_expiry.pop(i,None)
         for code,entry in list(reading.items()):
@@ -1273,6 +1306,7 @@ def forget(i):
     with changes:
         b=book(i)
         if b['demo'] or b['status'] in ['制作中','排队中']:raise Problem('此书暂不能移除。')
+        print_queue.release_history(i)
         with connect() as con:
             con.execute('delete from submissions where member=?',(i,))
             con.execute('delete from hidden_chapters where member=?',(i,))
@@ -1294,11 +1328,103 @@ def clear():
         for p in v4.cache.glob('*.png'):
             if re.fullmatch('[a-f0-9]{64}.png',p.name) and not p.is_symlink():p.unlink(missing_ok=True)
     return dict(ok=True)
+_tone_runs={}
+_tone_guard=threading.Lock()
+
+@route('tone-progress','POST')
+def tone_progress():
+    ticket=request.json.get('ticket')
+    if not isinstance(ticket,str) or not re.fullmatch('[0-9a-f]{32}',ticket):abort(400)
+    with _tone_guard:
+        run=_tone_runs.get(ticket)
+        if not run:return dict(done=-1)
+        if request.json.get('cancel') is True:run['cancel']=True
+        return dict(done=run['done'])
+
+@route('tone-suggest','POST')
+def tone_suggest():
+    samples=request.json.get('samples')
+    tokens=request.json.get('tokens',{})
+    ticket=request.json.get('ticket',uuid.uuid4().hex)
+    if not isinstance(ticket,str) or not re.fullmatch('[0-9a-f]{32}',ticket):abort(400)
+    if not isinstance(samples,list) or not 1<=len(samples)<=96 or not isinstance(tokens,dict):abort(400)
+    pages=[];seen=set();private=set()
+    for sample in samples:
+        if not isinstance(sample,dict):abort(400)
+        i,n=sample.get('id'),sample.get('page')
+        if not isinstance(i,str) or type(n)!=int or (i,n) in seen:abort(400)
+        seen.add((i,n));pages.append((i,n))
+    run=dict(done=0,cancel=False)
+    def verify():
+        if run['cancel']:raise Problem('已停止灰阶分析。')
+        if any(not unlocked.get(i) or tokens.get(i)!=unlocked[i] for i in private):abort(403)
+    def images():
+        for i,n in pages:
+            b=book(i)
+            if b['private']:private.add(i)
+            verify()
+            if not 1<=n<=b['pages']:abort(400)
+            src=folder(b)/b['source']
+            if not src.is_file() or src.is_symlink():raise Problem('无法读取原稿，请检查存储位置。')
+            yield reader.render(src,n)
+            run['done']+=1
+    with _tone_guard:
+        if ticket in _tone_runs:abort(409)
+        _tone_runs[ticket]=run
+    try:
+        result=engine.suggest_tone(images())
+        verify()
+        return result
+    finally:
+        with _tone_guard:_tone_runs.pop(ticket,None)
+
+def checked_tuning(values):
+    limits=((0,90),(0,55),(-50,50),(-50,50))
+    if not isinstance(values,list) or len(values)!=4 or any(type(v)!=int or not lo<=v<=hi for v,(lo,hi) in zip(values,limits)):
+        abort(400)
+    return values
+
+@route('tone-presets','POST')
+def tone_presets():
+    d=request.json
+    shelf,op=d.get('shelf'),d.get('action')
+    if shelf not in ('sfw','nsfw') or op not in ('list','save','delete'):abort(400)
+    with changes:
+        if op!='list':
+            name=d.get('name')
+            if not isinstance(name,str) or not 1<=len(name.strip())<=32 or not name.isprintable():abort(400)
+            name=name.strip()
+            if op=='save':
+                edition=d.get('edition')
+                if edition not in ('A','B','C','D','E'):abort(400)
+                tuning=checked_tuning(d.get('tuning'))
+                if sql('select 1 from tones where shelf=? and name=?',shelf,name):
+                    raise Problem('预设名称已使用，请换个名字。')
+                if first('select count(*) as n from tones where shelf=?',shelf)['n']>=30:
+                    raise Problem('最多保存 30 个预设，请先删除不用的预设。')
+                sql('insert into tones values(?,?,?,?)',shelf,name,edition,json.dumps(tuning))
+            else:sql('delete from tones where shelf=? and name=?',shelf,name)
+        return dict(items=[dict(row,tuning=json.loads(row['tuning'])) for row in sql('select name,edition,tuning from tones where shelf=? order by rowid desc',shelf)])
+
+def model_check(opts):
+    if opts.get('model')=='cugan' and opts.get('clean',True):
+        try:cugan.check(HOME)
+        except cugan.ModelError as e:raise Problem(str(e))
+
+def model_cache(src,opts):
+    if opts.get('model')=='off' or not opts.get('clean',True):return None
+    store=sr_store.Store(src)
+    return lambda n:store.gray(n,opts.get('model','anime'))
+
 def build_options(d):
-    for k,values in dict(mode=['rtl','ltr','strip'],edition=['A','B','C'],pair=['auto','cover','off','all'],layout=['auto','split','land'],target=['mail','web'],quality=[85,95]).items():
+    for k,values in dict(mode=['rtl','ltr','strip'],edition=['A','B','C','D','E'],pair=['auto','cover','off','all'],layout=['auto','split','land'],target=['mail','web'],quality=[85,95]).items():
         if d.get(k) not in values:abort(400)
     opts={k:d[k] for k in ['mode','edition','pair','layout','quality']}
-    opts.update(clean=d['edition']!='C',style='bright',trim=bool(d.get('trim')),fill=bool(d.get('fill')))
+    model=d.get('model','off' if d['edition']=='C' else 'anime')
+    if model not in ('off',*sr_store.METHODS) or d.get('strategy','compress') not in ('compress','split'):abort(400)
+    opts.update(model=model,strategy=d.get('strategy','compress' if d['target']=='web' else 'split'))
+    if 'tuning' in d:opts['tuning']=checked_tuning(d['tuning'])
+    opts.update(sideways=bool(d.get('sideways')),clean=(d['edition']!='C' or model!='off'),style='bright',trim=bool(d.get('trim')),fill=bool(d.get('fill')))
     if opts['layout']=='split' or opts['mode']=='strip':opts['pair']='off'
     return opts
 
@@ -1307,11 +1433,12 @@ def page_marks(raw,count,opts):
     if not isinstance(raw,dict):abort(400)
     marks={}
     for key,action in raw.items():
-        if not key.isdecimal() or len(key)>8 or action not in ('join','single'):abort(400)
+        if not key.isdecimal() or len(key)>8 or action not in ('join','single','split'):abort(400)
         n=int(key)
         if n<1 or n>count or (action=='join' and n>=count):raise Problem('拼页标记超出本章范围。')
         marks[n]=action
     if any(v=='join' and i+1 in marks for i,v in marks.items()):raise Problem('拼页标记重叠，请重新选择。')
+    if 'split' in marks.values() and opts['mode']=='strip':raise Problem('条漫分页不支持对半切分。')
     if 'join' in marks.values() and (opts['mode']=='strip' or opts['layout']=='split'):
         raise Problem('已指定拼页，请先切换到左右阅读和跨页横屏，或清除标记。')
     return marks
@@ -1320,7 +1447,7 @@ def page_marks(raw,count,opts):
 def proof(i):
     import base64
     b=access(i);d=request.json
-    opts=build_options(d)
+    opts=build_options(d);model_check(opts)
     start,end,n=d['start'],d['end'],d['page']
     if not 1<=start<=end<=b['pages'] or not 1<=n<=end-start+1:abort(400)
     marks=page_marks(d.get('marks'),end-start+1,opts)
@@ -1363,13 +1490,18 @@ def take_preview(token):
         _preview_pages={}
         return pages
 
+class PreviewPages(dict):
+    def __init__(self):
+        super().__init__()
+        self.layers={}
+
 @route('preview/open','POST')
 def preview_open():
     global _preview_id,_preview_pages,_preview_timer
     with _preview_guard:
         if _preview_timer:_preview_timer.cancel()
         _preview_id=secrets.token_urlsafe(20)
-        _preview_pages={}
+        _preview_pages=PreviewPages()
         _preview_timer=threading.Timer(600,take_preview,args=(_preview_id,))
         _preview_timer.daemon=True
         _preview_timer.start()
@@ -1392,7 +1524,7 @@ def preview_cache(token):
 
 def preview_source(i):
     b=access(i);d=request.json
-    opts=build_options(d)
+    opts=build_options(d);model_check(opts)
     start,end,n=d['start'],d['end'],d['page']
     if not all(type(v)==int for v in (start,end,n)) or not 1<=start<=end<=b['pages'] or not 1<=n<=end-start+1:abort(400)
     marks=page_marks(d.get('marks'),end-start+1,opts)
@@ -1400,7 +1532,7 @@ def preview_source(i):
     src=folder(b)/b['source']
     if not src.is_file() or src.is_symlink():raise Problem('原稿不可用，请检查书库。')
     if d.get('single') is True and (start!=1 or end!=b['pages'] or src.suffix=='.epub'):abort(400)
-    images=engine.sources(src,n-1) if d.get('single') and src.suffix=='.pdf' else (reader.render(src,j,full=True) for j in range(start+n-1,end+1))
+    images=(reader.render(src,j,full=True) for j in range(start+n-1,end+1))
     return src,opts,marks,images,n,end-start+1
 
 @route('preview/scan/<i>','POST')
@@ -1436,12 +1568,13 @@ def preview_render(i):
         try:
             with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-preview-') as tmp:
                 out=Path(tmp);v4.policy.directory=out
-                page=engine.render(src,out,images=images,stored=sr_store.Store(src).gray,first=d['start'],marks=marks,trial=trial,reuse=pages,log=lambda _:None,**opts)[0]
+                page=engine.render(src,out,images=images,stored=model_cache(src,opts) if d.get('reuseSR',True) else None,first=d['start'],marks=marks,trial=trial,reuse=pages,log=lambda _:None,**opts)[0]
                 k=opts['edition']
                 def encode(name):return base64.b64encode((out/name).read_bytes()).decode('ascii')
                 result=dict(before=encode('before.jpg'),after=encode(k+'1.jpg'),note=page['note'],
                             treatment=page[k],size=page['size'],**trial)
-        except Exception:raise Problem('生成预览失败。请检查原稿与剩余空间，或改选「原图 · 仅灰度排版」重试。')
+        except cugan.ModelError as e:raise Problem(str(e))
+        except Exception:raise Problem('生成预览失败。请检查原稿与剩余空间，或关闭超分后重试。')
         finally:
             images.close()
             v4.policy.directory=None
@@ -1453,43 +1586,21 @@ def reused_note(pages):
     return f' · 复用超分 {count} 页' if count else ''
 
 def progress_meter(total):
-    started=time.monotonic()
+    print_queue.pages(0,total)
+    started=print_queue.active_time()
     def describe(n):
+        print_queue.pages(n,total)
         prefix=f'已处理原稿 {n}/{total} · {100*n//total}%'
         if 1<n<total:
-            seconds=max(1,round((time.monotonic()-started)*(total-n)/n))
+            seconds=max(1,round((print_queue.active_time()-started)*(total-n)/n))
             return prefix+(' · 预计还需约 '+(f'{seconds//60} 分 {seconds%60} 秒' if seconds>=60 else f'{seconds} 秒'))
         return prefix
     return describe
 
-def produce(i,opts,target,reuse=None):
-    try:
-        b=book(i);src=folder(b)/b['source'];out=dest(b)
-        out.mkdir(exist_ok=True,parents=b['demo']==1)
-        meter=progress_meter(b['pages'])
-        def log(msg):
-            if msg.startswith('已处理原稿'):msg=meter(int(msg.split()[1]))
-            if msg.startswith(('已处理原稿','已制作','成品','网传','邮件')):sql('update books set progress=? where id=?',msg[:70],i)
-        sql("update books set status='制作中',progress='准备页面…' where id=?",i)
-        with tempfile.TemporaryDirectory(dir=sessionpath,prefix='ink-build-') as tmp:
-            tmp=Path(tmp);v4.policy.directory=tmp;pages=engine.render(src,tmp,images=engine.sources(src) if src.suffix=='.pdf' else (reader.render(src,j,full=True) for j in range(1,b['pages']+1)),stored=sr_store.Store(src).gray,log=log,reuse=reuse,**opts)
-            k=opts['edition'];rtl=opts['mode']=='rtl'
-            title=re.sub(r'[^\w\- ·]','_',b['title'])[:44]+'-'+k+'-'+uid()[:6]
-            sql("update books set progress='封装并校验 EPUB…' where id=?",i)
-            engine.publish(tmp,pages,k,title,rtl)
-            master=tmp/(title+'.epub')
-            engine.validate(master)
-            extra,limit=epub_limit.prepare(tmp,pages,k,master,rtl,target,opts['quality'],log)
-            files=[master]+[tmp/f[0] for f in extra.values()]
-            records=[]
-            for src in files:
-                dst=dest(b)/src.name
-                digest=vault.copyin(src,dst)
-                records.append(dict(name=dst.name,size=dst.stat().st_size,pages=len(pages),digest=digest,master=src==master,created=time.time()))
-            sql("update books set exports=?,status='已完成',progress=? where id=?",json.dumps(records+json.loads(b['exports'])),str(len(pages))+' 页 · EPUBCheck 通过'+reused_note(pages),i)
-    except Exception as e:
-        msg=str(e) if isinstance(e,Problem) else '请检查源文件、剩余空间及存储连接后重试。'
-        sql("update books set status='失败',progress=? where id=?",msg,i)
+def produce(i,opts,target,reuse=None,reuse_sr=True):
+    b=book(i);opts=dict(opts)
+    return make_collection([(b,1,b['pages'],b['title'],opts.pop('marks',{}))],opts,target,b['title'],'',reuse,reuse_sr=reuse_sr)
+
 @route('build/<i>','POST')
 def build(i):
     with changes:
@@ -1500,10 +1611,10 @@ def build(i):
         folder(b)
         opts=build_options(d)
         opts['marks']=page_marks(d.get('marks'),b['pages'],opts)
-        sql("update books set status='排队中',progress='等待制作' where id=?",i)
-        sql('insert or replace into last_jobs values(?,?)',i,time.time())
-        run.submit(produce,i,opts,d['target'],take_preview(d.get('previewToken')))
-    return dict(ok=True)
+        model_check(opts)
+        rows=[[i,1,b['pages'],b['title'],opts.pop('marks')]]
+        plan=dict(opts=opts,target=d['target'],title=b['title'],replace=None,reuse=bool(d.get('reuseSR',True)))
+        return print_queue.enqueue('single',[i],rows,plan,d,d.get('previewToken'))
 @route('show-file/<i>','POST')
 def show_file(i):
     b=access(i);name=request.json.get('name')
@@ -1557,6 +1668,7 @@ def recipient():
     except Exception:return dict(address='')
 
 def job_state(ids,status,msg):
+    if print_queue.event(status,msg):return
     with connect() as conn:
         if status=='排队中':
             stamp=time.time()
@@ -1604,6 +1716,7 @@ def original_volumes(src,out,stem,cap,progress,ranges=None):
     starts={a:k for k,(a,_) in enumerate(ranges or [],1)}
     results=[]
     with vault.archive(src) as z:
+        spreads,turned=spread_flags(z)
         for index,part in enumerate(parts,1):
             progress(f'正在原图分册并校验 {index}/{len(parts)} · 未发送')
             pages=[]
@@ -1613,7 +1726,7 @@ def original_volumes(src,out,stem,cap,progress,ranges=None):
                 with Image.open(io.BytesIO(raw)) as im:
                     fmt={'JPEG':'jpg','PNG':'png','GIF':'gif'}.get(im.format)
                     if not fmt:raise Problem('原图格式不适合直接分册，请改用制作并发送。')
-                    meta=dict(size=im.size,asset=f'image-{n}.{fmt}',ext=fmt)
+                    meta=dict(size=im.size,asset=f'image-{n}.{fmt}',ext=fmt,spread=n in spreads,turned=n in turned)
                     if ranges and n in starts:meta['chapter']=f'第 {starts[n]} 节 · P{n}'
                     elif n in toc:meta['chapter']=toc[n]
                     elif not pages:meta['chapter']=name
@@ -1669,7 +1782,7 @@ def repeat_warning(data,address):
         if data.get('repeatProof')!=proof:
             return dict(ok=False,repeats=matches,proof=proof)
 
-def direct_options(d):
+def direct_options(d,versions=None):
     rows=d.get('chapters')
     if not isinstance(rows,list) or not rows:raise Problem('请先勾选章节。')
     first_book=book(rows[0]['id'])
@@ -1692,7 +1805,7 @@ def direct_options(d):
     for i,b in group.items():
         def add(pool,name,coverage,total):
             matched={k:rg for k,rg in coverage if k in wanted}
-            if not matched or (b['status'] in ('排队中','制作中') and not d.get('reading')):return
+            if not matched:return
             try:
                 src,digest=direct_asset(b,name)
                 if not verified(src,digest):return
@@ -1724,11 +1837,20 @@ def direct_options(d):
     created={(i,f['name']):f.get('created',0) for i,b in group.items() for f in json.loads(b['exports'])}
     exports.sort(key=lambda item:created.get(item[:2],0),reverse=True)
     positions={k:n for n,k in enumerate(wanted)}
+    picks=d.get('picks')
+    if picks is not None and (not isinstance(picks,list) or len(picks)!=len(wanted)):
+        raise Problem('请重新选择发送版本。')
+    if versions is not None:
+        versions.extend([] for _ in wanted)
+        for i,name,size,total,match in exports+originals:
+            for k in match:
+                versions[positions[k]].append(dict(id=i,filename=name))
     choices=[]
     for pool in (exports+originals,originals+exports):
         left=set(wanted);entries=[]
         for i,name,size,total,match in pool:
-            keys=[k for k in wanted if k in left and k in match]
+            keys=[k for k in wanted if k in left and k in match
+                  and (picks is None or picks[positions[k]]==dict(id=i,filename=name))]
             if not keys or (len(match)>1 and len(set(match.values()))==1 and len(keys)!=len(match)):continue
             ranges=sorted(set(match[k] for k in keys))
             complete=ranges[0][0]==1 and ranges[-1][1]==total and all(x[1]+1==y[0] for x,y in zip(ranges,ranges[1:]))
@@ -1746,19 +1868,174 @@ def direct_options(d):
 @route('direct-options','POST')
 def available_direct():
     data=request.json
-    choices=direct_options(data)
+    versions=[]
+    choices=direct_options(data,versions)
     if not data.get('probe'):return dict(choices=choices)
     valid=True
     for i in dict.fromkeys(row['id'] for row in data['chapters']):
         b=book(i)
         try:
-            if b['status'] in ('排队中','制作中') or not verified(folder(b)/b['source'],b['digest']):
+            if not verified(folder(b)/b['source'],b['digest']):
                 valid=False;break
         except (OSError,Problem):
             valid=False;break
-    return dict(choices=choices,sourceReady=valid)
+    return dict(choices=choices,sourceReady=valid,versions=versions)
+
+def delivery_title(b):
+    """Use the library work title, never a version key, as the public document name."""
+    title=(b.get('series') or b['title']).strip()
+    title=re.sub(r'(?i)\.epub$','',title)
+    title=re.sub(r'(?i)-[abcd]-[0-9a-f]{6,12}(?:-(?:网传|邮件)(?:Q\d+|-第\d+册))?$','',title)
+    title=re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_',title).strip(' .')
+    title=title.encode('utf-8')[:235].decode('utf-8','ignore').rstrip(' .') or '墨架'
+    if re.fullmatch(r'(?i)(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\..*)?',title):title='_'+title
+    return title
+
+def delivery_copy(src,directory,title,generated):
+    """Prepare an isolated attachment. Keep page bytes, IDs and the on-disk master intact."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    directory.mkdir()
+    target=directory/(title+'.epub')
+    with zipfile.ZipFile(src) as z:
+        # Keep unmodified imported documents byte-identical. Also handle old InkShelf exports imported again.
+        rewrite={}
+        if ('book.opf' in z.namelist() and 'META-INF/signatures.xml' not in z.namelist()
+            and z.getinfo('book.opf').file_size<12000000):
+            opf=z.read('book.opf')
+            if generated or (b'<dc:creator>InkShelf</dc:creator>' in opf and
+                             re.search(rb'-[ABCDE]-[a-f0-9]{6,12}(?:-|<)',opf)):
+                label=escape(title).encode('utf-8')
+                for name,tag in [('book.opf',b'dc:title'),('nav.xhtml',b'h1')]:
+                    if name not in z.namelist() or z.getinfo(name).file_size>12000000:continue
+                    xml=z.read(name)
+                    clean=re.sub(b'(<'+tag+b'>).*?(</'+tag+b'>)',lambda m:m[1]+label+m[2],xml,count=1,flags=re.S)
+                    if clean!=xml:rewrite[name]=clean
+        if rewrite:
+            with zipfile.ZipFile(target,'x') as out:
+                for item in z.infolist():
+                    if item.filename in rewrite:out.writestr(item,rewrite[item.filename])
+                    else:
+                        import copy
+                        with z.open(item) as reader_file,out.open(copy.copy(item),'w') as writer:
+                            shutil.copyfileobj(reader_file,writer,1024*1024)
+            engine.validate(target)
+        else:shutil.copyfile(src,target)
+    return target
+
+# A short-lived handoff to the user's browser. Never invoke mail or the browser here.
+WEB_LIMIT=190_000_000
+WEB_SECONDS=1800
+_web_lock=threading.RLock()
+_web_files={}
+
+def discard_web(token):
+    with _web_lock:
+        entry=_web_files.get(token)
+        if not entry:return
+        path,timer=entry
+        try:shutil.rmtree(path)
+        except FileNotFoundError:pass
+        except OSError:
+            raise Problem('临时文件正在使用，请在网页上传结束后再次清理。')
+        timer.cancel()
+        del _web_files[token]
+
+def expire_web(token):
+    try:discard_web(token)
+    except Problem:
+        with _web_lock:
+            if token in _web_files:
+                timer=threading.Timer(60,expire_web,(token,))
+                timer.daemon=True
+                _web_files[token]=(_web_files[token][0],timer)
+                timer.start()
+
+def close_web_files():
+    for token in list(_web_files):
+        try:discard_web(token)
+        except Problem:pass
+
+def web_entries(d):
+    if d.get('job'):
+        job=next((j for j in print_queue.jobs() if j['key']==d['job'] and j['private']==(d.get('mode')=='nsfw')),None)
+        if not job or job['status']!='done' or not job['plan'].get('web') or not job['saved']:
+            raise Problem('成品记录不可用，请从章节列表选择可用版本。')
+        return [dict(id=job['ids'][0],filename=r['name'],digest=r['digest'],ranges=[]) for r in job['saved']]
+    entries=d.get('entries')
+    if not entries or entries not in direct_options(d):raise Problem('文件或所选版本已变化，请重新核对。')
+    return entries
+
+def web_book(d,i):
+    b=book(i)
+    if bool(b['private'])!=(d.get('mode')=='nsfw'):abort(403)
+    if b['private'] and (not unlocked.get(i) or unlocked[i]!=d.get('tokens',{}).get(i)):abort(403)
+    return b
+
+def web_file(d,item,folder,number,count):
+    b=web_book(d,item['id'])
+    src,digest=direct_asset(b,item['filename'])
+    if item.get('digest',digest)!=digest:raise Problem('成品版本已变化，请重新选择。')
+    if not item['ranges'] and src.stat().st_size>WEB_LIMIT:
+        raise Problem('文件超过 190 MB，请在制作并发送中选择网页上传和压成一本。')
+    stem=delivery_title(b)
+    if count>1:stem+='-第%02d册'%number
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        tmp=Path(tmp)
+        snapshot=tmp/'source.epub'
+        with src.open('rb') as inp,snapshot.open('xb') as out:
+            shutil.copyfileobj(inp,out,1024*1024)
+        if not verified(snapshot,digest):raise Problem('文件内容已变化，未准备网页副本。')
+        file=snapshot
+        if item['ranges']:
+            if len(direct_groups(snapshot,WEB_LIMIT,item['ranges']))!=1:
+                raise Problem('所选内容超过网页限额，请改用制作并发送并压成一本。')
+            file,=original_volumes(snapshot,tmp,stem,WEB_LIMIT,lambda _:None,item['ranges'])
+        copy=delivery_copy(file,tmp/'upload',stem,bool(item['filename'] or item['ranges']))
+        if copy.stat().st_size>WEB_LIMIT:raise Problem('文件超过 190 MB，请重新压成一本。')
+        web_book(d,item['id'])
+        target=folder/copy.name
+        copy.rename(target)
+        return target
+
+@route('web-copy','POST')
+def web_copy():
+    d=request.json
+    if d.get('channel')!='web' or d.get('approved') is not True or d.get('mode') not in ('sfw','nsfw') or d.get('send') or d.get('recipient'):
+        raise Problem('请先确认准备网页上传副本。')
+    if not _web_lock.acquire(blocking=False):raise Problem('正在准备临时副本，请稍候。')
+    try:
+        if _web_files:raise Problem('请先清理上一批临时副本。')
+        entries=web_entries(d)
+        try:local=cugan.scratch(HOME)
+        except cugan.ModelError:raise Problem('本机临时目录不可用，无法准备网页副本。')
+        if local!=sessionpath.resolve():raise Problem('临时目录不可用。')
+        directory=Path(tempfile.mkdtemp(prefix='ink-web-',dir=sessionpath))
+        try:
+            files=[web_file(d,e,directory,n,len(entries)) for n,e in enumerate(entries,1)]
+            for item in entries:web_book(d,item['id'])
+            token=uid()
+            timer=threading.Timer(WEB_SECONDS,expire_web,(token,))
+            timer.daemon=True
+            _web_files[token]=(directory,timer)
+            timer.start()
+            return dict(token=token,path=str(files[0]),count=len(files),seconds=WEB_SECONDS)
+        except BaseException:
+            shutil.rmtree(directory,ignore_errors=True)
+            raise
+    finally:_web_lock.release()
+
+@route('web-clean','POST')
+def web_clean():
+    discard_web(request.json.get('token'))
+    return dict(ok=True)
+
+@route('web-status')
+def web_status():
+    return dict(tokens=list(_web_files))
 
 def direct_plan(d):
+    if d.get('channel','mail')!='mail':raise Problem('请选择正确的发送方式。')
     entries=d.get('entries')
     if not entries or entries not in direct_options(d):raise Problem('文件或章节已变化，请重新选择。')
     account=recipient()
@@ -1767,14 +2044,12 @@ def direct_plan(d):
     for item in entries:
         i=item['id'];name=item['filename'];b=book(i)
         if b['private'] and (not unlocked.get(i) or d.get('tokens',{}).get(i)!=unlocked[i]):abort(403)
-        if b['status'] in ('制作中','排队中'):raise Problem('这本书已在队列中。')
         src,digest=direct_asset(b,name)
         parts=direct_groups(src,account['limit']*1000000,item['ranges'])
-        stem=Path(name).stem if name else b['title']
-        stem=re.sub(r'[^\w\- ·]','_',stem)[:68].strip() or '墨架'
-        if desktop.WINDOWS and re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]',stem,re.I):stem='_'+stem
-        plans.append(dict(**item,count=len(parts) or 1,repack=bool(parts),stem=stem,digest=digest,private=bool(b['private'])))
-    return dict(**account,plans=plans,count=sum(p['count'] for p in plans),split=any(p['count']>1 for p in plans),
+        stem=delivery_title(b)
+        generated=bool(name and any(f['name']==name and f.get('master') for f in visible_exports(b)))
+        plans.append(dict(**item,generated=generated,count=len(parts) or 1,repack=bool(parts),stem=stem,digest=digest,private=bool(b['private'])))
+    return dict(**account,channel='mail',plans=plans,count=sum(p['count'] for p in plans),split=any(p['count']>1 for p in plans),
                 partial=any(p['ranges'] for p in plans),chapters=d.get('chapters',[]))
 
 @route('direct-info','POST')
@@ -1803,12 +2078,15 @@ def deliver_existing(ids,plan):
                 parts=original_volumes(snapshot,tmp,stem,plan['limit']*1000000,progress,item['ranges'])
                 if len(parts)!=item['count'] or (parts[0]!=snapshot)!=item['repack']:raise Problem('分册数量已变更，请重新确认。')
                 rows=[plan['chapters'][j] for j in item['indexes']]
-                queue.extend((f,rows,j==len(parts)) for j,f in enumerate(parts,1))
+                for j,f in enumerate(parts,1):
+                    attach=delivery_copy(f,tmp/('out-'+str(j)),stem,item['generated'] or item['repack'])
+                    if attach.stat().st_size>plan['limit']*1000000:raise Problem('附件超过限额，请重新制作。')
+                    queue.append((attach,rows,j==len(parts)))
             for n,(f,rows,complete) in enumerate(queue,1):
                 account=recipient()
                 if any(account.get(k)!=plan[k] for k in ('sender','address','limit')):raise Problem('发件或收件配置已更改，请重新确认。')
                 progress(f'发送第 {n}/{len(queue)} 册 · 已提交 {done} 册')
-                try:receipt=kindle_mail.deliver(f,lambda _:None,plan['address'])
+                try:receipt=print_queue.send(n,len(queue),f,plan['address'])
                 except Exception:receipt='提交结果未知，请先核对已发送邮件。'
                 if not receipt.startswith('发件服务器已接受邮件'):raise Problem(receipt)
                 done+=1
@@ -1829,15 +2107,70 @@ def direct_send():
         warning=repeat_warning(data,plan['address'])
         if warning:return warning
         ids=list(dict.fromkeys(p['id'] for p in plan['plans']+plan['chapters']))
-        if any(book(i)['status'] in ('制作中','排队中') for i in ids):raise Problem('这本书已在队列中。')
-        job_state(ids,'排队中','等待发送 EPUB')
-        run.submit(deliver_existing,ids,plan)
-    return dict(ok=True)
+        rows=[[r['id'],r['start'],r['end'],book(r['id'])['title'],{}] for r in plan['chapters']]
+        clean={k:v for k,v in plan.items() if k not in ('sender','address','limit','chapters')}
+        clean['chapters']=[dict(id=i,start=a,end=z) for i,a,z,*_ in rows]
+        return print_queue.enqueue('direct',ids,rows,dict(direct=clean,account=plan),data)
 
-def make_collection(items,opts,target,title,mail,reuse=None):
+def replacement_record(anchor,items,request):
+    """A partial selection can never replace a compilation or a related source format."""
+    if request is None:return None
+    if not isinstance(request,dict):abort(400)
+    expected=[[b['id'],a,z] for b,a,z,_,_ in items]
+    found=[f for f in visible_exports(anchor) if f.get('master') and f['name']==request.get('name')
+           and f.get('digest')==request.get('digest') and f.get('selection')==request.get('selection')
+           and [row[:3] for row in f.get('selection',[])]==expected]
+    if len(found)!=1:raise Problem('原成品或章节范围已变化，请重新选择。')
+    f=found[0]
+    if (not f.get('digest') or Path(f['name']).name!=f['name'] or f['name'].casefold()==anchor['source'].casefold()
+        or not verified(output_asset(anchor,f),f['digest'])):
+        raise Problem('待替换的 EPUB 已变化或离线，请保留为新版本。')
+    return f
+
+def register_collection(anchor,items,records,replace):
+    # The new files are already checked. Only remove the selected version after committing the index.
+    with changes:
+        i=anchor['id'];current=book(i)
+        previous=json.loads(current['exports'])
+        old=replacement_record(current,items,replace)
+        retired=[];staged=[]
+        if old:
+            retired=[old]
+            if old.get('batch'):
+                retired.extend(f for f in previous if f.get('master') is False and f.get('batch')==old['batch'])
+        try:
+            for f in retired:
+                asset=output_asset(current,f)
+                path=asset.file if isinstance(asset,vault.Asset) else asset
+                if f!=old and not path.exists():continue
+                stamp=file_stamp(asset)
+                if path.parent.is_symlink() or not verified(asset,f['digest']):
+                    raise Problem('旧版本已变化，未替换。')
+                tmp=path.with_name('.ink-retire-'+uid())
+                path.rename(tmp);staged.append((path,tmp))
+                if file_stamp(tmp)[:4]!=stamp[:4]:raise Problem('旧版本已变化，未替换。')
+            with connect() as c:
+                c.execute('update books set exports=? where id=?',(json.dumps(records+[f for f in previous if f not in retired]),i))
+                print_queue.commit(c,records)
+                for f in retired:
+                    for table in ('positions','offsets','reading_modes'):
+                        c.execute('delete from '+table+' where key=?',(i+':'+f['name'],))
+        except BaseException:
+            for path,tmp in reversed(staged):tmp.rename(path)
+            raise
+        retired_keys={i+':'+f['name'] for f in retired}
+        for code,entry in list(reading.items()):
+            if entry[1] in retired_keys:reading.pop(code,None)
+        for _,tmp in staged:
+            try:tmp.unlink()
+            except OSError:pass
+
+def make_collection(items,opts,target,title,mail,reuse=None,replace=None,reuse_sr=True):
     anchor=items[0][0]
     ids=list(dict.fromkeys(it[0]['id'] for it in items))
     count=len(items)
+    stage='准备制作'
+    saved=False
     def progress(msg):job_state(ids,'制作中',msg)
     try:
         progress('准备制作 '+str(count)+' 话')
@@ -1853,11 +2186,18 @@ def make_collection(items,opts,target,title,mail,reuse=None):
                 src=folder(b)/b['source']
                 group=tmp/str(j);group.mkdir()
                 prefix=f'制作第 {j}/{count} 话 · '
+                stage=f'第 {j}/{count} 话，原稿第 {start} 页'
                 progress(prefix+label)
                 def log(msg):
                     if msg.startswith('已处理原稿'):progress(prefix+meter(completed+int(msg.split()[1])))
-                images=(reader.render(src,n,full=True) for n in range(start,end+1))
-                chunk=engine.render(src,group,images=images,stored=sr_store.Store(src).gray,first=start,log=log,marks=marks,reuse=reuse,**opts)
+                def source_pages():
+                    nonlocal stage
+                    for n in range(start,end+1):
+                        print_queue.checkpoint()
+                        stage=f'第 {j}/{count} 话，原稿第 {n} 页附近'
+                        yield reader.render(src,n,full=True)
+                images=source_pages()
+                chunk=engine.render(src,group,images=images,stored=model_cache(src,opts) if reuse_sr else None,first=start,log=log,marks=marks,reuse=reuse,**opts)
                 completed+=end-start+1
                 chunk[0]['chapter']=label
                 for n,page in enumerate(chunk,1):
@@ -1865,28 +2205,62 @@ def make_collection(items,opts,target,title,mail,reuse=None):
                 selection.append([b['id'],start,end,len(pages)+1,len(pages)+len(chunk)])
                 pages.extend(chunk)
                 for preview_file in group.glob('o*.jpg'):preview_file.unlink()
-            progress('正在校验 EPUB · '+str(len(pages))+' 页')
-            engine.publish(tmp,pages,k,name,rtl)
+            stage='封装主文件'
+            print_queue.end_pages()
+            progress('正在封装 EPUB · '+str(len(pages))+' 页')
+            engine.publish(tmp,pages,k,name,rtl,display_title=title)
             master=tmp/(name+'.epub')
+            stage='校验主文件'
+            progress('正在校验 EPUB · '+str(len(pages))+' 页')
             engine.validate(master)
             mail_mb=kindle_mail.budget(kindle_mail.settings()) if mail else 34
-            extra,_=epub_limit.prepare(tmp,pages,k,master,rtl,target,opts['quality'],progress,mail_mb=mail_mb)
-            parts=[tmp[f[0]] for f in extra.values()]
-            records=[]
-            for f in [master]+parts:
-                dst=dest(anchor)/f.name
-                digest=vault.copyin(f,dst)
-                records.append(dict(name=f.name,size=f.stat().st_size,pages=reader.info(f)[0],digest=digest,
-                                    members=ids,privacy=anchor['private'],created=time.time(),chapters=count,master=f==master,selection=selection if f==master else []))
-            sql('update books set exports=? where id=?',json.dumps(records+json.loads(anchor['exports'])),anchor['id'])
+            stage='生成并校验压缩版或分册'
+            extra,limit_info=epub_limit.prepare(tmp,pages,k,master,rtl,target,opts['quality'],progress,mail_mb=mail_mb,strategy=opts.get('strategy'))
+            # Each entry is [filename, size in MB], relative to the build directory.
+            parts=[tmp / filename for filename,_size in extra.values()]
+            print_queue.checkpoint()
+            stage='保存成品'
+            progress('正在保存成品')
+            recipe=dict(options=dict(opts,target=target),marks=[m for _,_,_,_,m in items],title=title)
+            records=[];written=[]
+            try:
+                for f in [master]+parts:
+                    dst=dest(anchor)/f.name
+                    digest=vault.copyin(f,dst)
+                    written.append(dst)
+                    if not verified(dst,digest):raise Problem('新成品写入校验失败，旧成品已保留。')
+                    record=dict(name=f.name,size=f.stat().st_size,pages=reader.info(f)[0],digest=digest,batch=name,
+                                members=ids,privacy=anchor['private'],created=time.time(),chapters=count,master=f==master,
+                                selection=selection if f==master else [])
+                    if f==master:
+                        record.update(recipe=recipe,turned=[n for n,page in enumerate(pages,1) if page.get('turned')],spreads=[n for n,page in enumerate(pages,1) if page.get('spread')])
+                    records.append(record)
+                print_queue.checkpoint()
+                stage='登记成品版本'
+                register_collection(anchor,items,records,replace)
+                saved=True
+            except BaseException:
+                for asset in written:
+                    try:(asset.file if isinstance(asset,vault.Asset) else asset).unlink()
+                    except OSError:pass
+                raise
+            stage='完成制作'
             result=f'已制作 {count} 话 · {len(pages)} 页 · EPUBCheck 通过'+reused_note(pages)
+            if opts.get('strategy')=='compress':
+                result+=f' · 单本 {master.stat().st_size/1e6:.2f} MB'
+                if limit_info:result+=f" · Q{limit_info['quality']} · 尺寸 {limit_info['scale']:.0%}"
+            elif parts:result+=' · 分为 '+str(len(parts))+' 册'
             if mail:
                 # Only submit the checked temporary files, never a copy that could change on a sync drive.
-                send=parts or [master]
+                stage='准备发送附件'
+                send=[delivery_copy(f,tmp/('out-'+str(j)),delivery_title(anchor),True)
+                      for j,f in enumerate(parts or [master])]
+                if any(f.stat().st_size>mail_mb*1000000 for f in send):raise Problem('成品已保存，附件超过邮件限额。')
                 rows=[dict(id=b['id'],start=a,end=z) for b,a,z,*_ in items]
                 for n,f in enumerate(send,1):
+                    stage=f'发送第 {n}/{len(send)} 册'
                     progress(f'发送第 {n}/{len(send)} 册 · 已提交 {n-1} 册')
-                    try:receipt=kindle_mail.deliver(f,lambda msg:None,mail)
+                    try:receipt=print_queue.send(n,len(send),f,mail)
                     except Exception:receipt='无法确认提交结果，请检查系统凭据存储与已发送邮件'
                     if not receipt.startswith('发件服务器已接受邮件'):
                         job_state(ids,'发送未完成',f'成品已保存 · 已提交 {n-1}/{len(send)} 册 · '+receipt)
@@ -1895,14 +2269,30 @@ def make_collection(items,opts,target,title,mail,reuse=None):
                 result=f'发件服务器已接受 {len(send)} 册 · Kindle 入库待确认'
             job_state(ids,'已完成',result)
     except Exception as e:
-        msg=str(e) if isinstance(e,Problem) else '请检查原稿、磁盘空间及存储连接后重试。'
-        job_state(ids,'失败','制作失败 · '+msg)
+        # Never expose source paths, private titles, credentials or tool output.
+        if isinstance(e,(Problem,cugan.ModelError)):msg=str(e)
+        elif isinstance(e,epub_limit.Oversize):msg='压缩后仍超限，请改选「按大小分册」或减少章节。未自动分册。'
+        elif isinstance(e,OSError) and e.errno==errno.ENOSPC:msg='可用空间不足，请检查本机和成品存储位置。'
+        elif isinstance(e,PermissionError):msg='无法访问文件，请检查存储权限。'
+        elif isinstance(e,FileNotFoundError):msg='所需文件不可用，请检查存储连接。'
+        elif isinstance(e,(TimeoutError,subprocess.TimeoutExpired)):msg='处理超时，请重试。'
+        else:msg='处理异常（'+type(e).__name__+'）。'
+        if saved:
+            state='发送未完成' if mail else '已完成'
+            hint='请核对已发送邮件，避免重复发送。' if mail else '请在版本列表中查看。'
+            job_state(ids,state,'成品已保存 · '+stage+' · '+msg+hint)
+        else:
+            job_state(ids,'失败','制作失败 · '+stage+' · '+msg)
 
 @route('collection','POST')
 def collection():
     d=request.json
     opts=build_options(d)
     mail=d.get('recipient','')
+    web=d.get('web') is True
+    if web and (mail or d.get('send') or d['target']!='web'):
+        raise Problem('网页上传不能同时使用邮件。')
+    if d.get('channel')=='web' and not web:raise Problem('请核对网页上传设置。')
     if mail and (d.get('send') is not True or d.get('target')!='mail' or mail!=recipient()['address']):
         raise Problem('请重新核对 Kindle 收件地址。')
     if d.get('send') and not mail:raise Problem('尚未配置 Kindle 收件地址。')
@@ -1921,7 +2311,7 @@ def collection():
             if i not in cache:
                 b=book(i)
                 if b['private'] and (not unlocked.get(i) or d.get('tokens',{}).get(i)!=unlocked[i]):abort(403)
-                if b['status'] in ('制作中','排队中'):raise Problem('所选章节正在制作，请稍后再试。')
+                model_check(opts)
                 if items:
                     a=items[0][0]
                     if b['private']!=a['private'] or b['demo']!=a['demo'] or not b['series'] or b['series'].casefold()!=a['series'].casefold():
@@ -1942,12 +2332,17 @@ def collection():
             seen.add(identity)
             items.append((b,start,end,check_name(entry['label']),page_marks(entry.get('marks'),end-start+1,opts)))
         title=check_name(d['title'])
+        replace=d.get('replace')
+        replacement_record(items[0][0],items,replace)
         if mail:
             warning=repeat_warning(d,mail)
             if warning:return warning
-        job_state(cache.keys(),'排队中',f'已选 {len(items)} 话 · 等待制作')
-        run.submit(make_collection,items,opts,d['target'],title,mail,take_preview(d.get('previewToken')))
-    return dict(ok=True)
+        rows=[[b['id'],a,z,label,marks] for b,a,z,label,marks in items]
+        plan=dict(opts=opts,target=d['target'],web=web,title=title,account=account if mail else None,replace=replace,reuse=bool(d.get('reuseSR',True)))
+        return print_queue.enqueue('collection',list(cache),rows,plan,d,d.get('previewToken'))
+
+@route('print-jobs','POST')
+def queue_panel():return print_queue.panel(request.json)
 
 @route('busy')
 def busy():return dict(busy=bool(sql("select 1 from books where status in ('制作中','排队中')")))
@@ -1964,13 +2359,20 @@ if __name__=='__main__':
     def watch():
         while True:
             time.sleep(3)
-            if os.getppid()!=parent:os._exit(0)
+            if os.getppid()!=parent:close_web_files();os._exit(0)
     if desktop.WINDOWS:
         # The parent owns this pipe. On Windows getppid() does not change on exit.
         def on_close():
             sys.stdin.buffer.read(1)
+            close_web_files()
             os._exit(0)
         threading.Thread(target=on_close,daemon=True).start()
     else:
         threading.Thread(target=watch,daemon=True).start()
+    if os.name!='nt':
+        import signal
+        def end_process(*_):
+            close_web_files()
+            os._exit(0)
+        signal.signal(signal.SIGTERM,end_process)
     server.run()

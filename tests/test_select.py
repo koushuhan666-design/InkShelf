@@ -52,7 +52,22 @@ with patch.object(t.kindle_mail,'connect') as con,patch.object(t.kindle_mail,'se
   assert '山有回音' in z.read('nav.xhtml').decode() and '湖心小屋' not in z.read('nav.xhtml').decode()
  assert smtp.sendmail.call_count==1
  msg=BytesParser(policy=default).parsebytes(smtp.sendmail.call_args.args[2])
- assert list(msg.iter_attachments())[0].get_payload(decode=True)==selected.read_bytes()
+ # Sending uses the work title. All other content, including page bytes, must be identical.
+ from xml.etree import ElementTree as ET
+ attachment,=msg.iter_attachments()
+ work=t.book(epub)['series'] or t.book(epub)['title']
+ assert msg['Subject']==work and attachment.get_filename()==work+'.epub'
+ with zipfile.ZipFile(io.BytesIO(attachment.get_payload(decode=True))) as sent,zipfile.ZipFile(selected) as saved:
+  assert sent.namelist()==saved.namelist()
+  for name in sent.namelist():
+   if name not in ('nav.xhtml','book.opf'):
+    assert sent.read(name)==saved.read(name)
+   else:
+    target='.//{*}h1' if name=='nav.xhtml' else './/{*}title'
+    mailed=ET.fromstring(sent.read(name));original=ET.fromstring(saved.read(name))
+    assert mailed.find(target).text==work
+    original.find(target).text=work
+    assert ET.tostring(original)==ET.tostring(mailed)
  print('EPUB chapter 2 only, recipient validation and mock SMTP OK')
  multi=base/'multi.zip'
  with zipfile.ZipFile(multi,'w') as z:

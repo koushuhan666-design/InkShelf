@@ -87,13 +87,14 @@ def prepare_scan(a,style,log,model_name=None):
     if style=='strong':filtered=suppress_screen(filtered)
     return filtered
 
-def stages(a,style,w,h,log):
+def stages(a,style,w,h,log,neutral=False):
     import anime4k,refine
     filtered=prepare_scan(a,style,log)
     if filtered.size>3200000:
         s=(3200000/filtered.size)**.5
         filtered=cv.resize(filtered,None,fx=s,fy=s,interpolation=cv.INTER_AREA)
     up=anime4k.run(filtered)
+    if neutral:return line_master(up,filtered)
     if style in ('lines','periodic'):return line_variants(up,filtered)
     if style=='strong':
         return up,refine.ink(up),cv.LUT(refine.ink(up),np.rint(255*(np.arange(256)/255)**1.15).astype('uint8'))
@@ -135,10 +136,13 @@ def line_tone(src,filtered):
     clean=flat+keep*(line-flat)
     return np.clip(np.rint(clean),0,255).astype(np.uint8)
 
-def line_variants(up,filtered):
+def line_master(up,filtered):
     # Lift ink-adjacent dark greys on e-paper, keep solid ink black.
     soft=cv.addWeighted(up,.69,cv.resize(filtered,None,fx=2,fy=2,interpolation=cv.INTER_CUBIC),.31,0)
-    return line_tones(soft)
+    return soft
+
+def line_variants(up,filtered):
+    return line_tones(line_master(up,filtered))
 
 def line_tones(soft):
     def tone(values):

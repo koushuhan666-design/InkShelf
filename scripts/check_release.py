@@ -1,5 +1,6 @@
 """Check the Git index before publishing. No network or working-tree data is read."""
 from pathlib import PurePosixPath
+from hashlib import sha256
 import re
 import subprocess
 
@@ -7,7 +8,16 @@ def git(*args):
     return subprocess.check_output(['git', *args])
 
 allowed={'.gitignore','Info.plist','LICENSE','build.sh','requirements.txt','requirements.lock'}
+# Only reviewed screenshots of the fictional sample library.
+reviewed_images = {
+    'docs/images/InkShelf-send.png': '743df202db0afeef888211501adcca2da9230823aaf37319d94804f99b4157ca',
+    'docs/images/InkShelf-queue.png': '5538925e5b61dea9b0cebbfef36f7eb807608286f7fca648f11770e7da8d2b3b',
+    'docs/images/InkShelf-chapters.png': 'a21ab71112498435211d2cd5dadc07bb6f362c77f3a99e080c76e62b3905941f',
+    'docs/images/InkShelf.png': 'ac3084fb011783820a2ade90c746d2afbd66e05a56603dcfd480ca262a3e16df',
+    'docs/images/InkShelf-workbench.png': '4fc1d7600db0bd630bb1be65f258478b5631574353b0364685fc5417682a44ef',
+}
 def permitted(name):
+    if name in reviewed_images:return True
     path=PurePosixPath(name)
     if any(part in {'__pycache__','node_modules','packages','AmazonEdge','reading-sr'} or
            (part.startswith('.') and part not in {'.gitignore','.github'}) for part in path.parts):
@@ -19,7 +29,7 @@ def permitted(name):
         return path.suffix=='.md'
     if path.parts[0]=='windows':
         return len(path.parts)==2 and path.name in {
-            'InkShelf.cs','KeyWindow.cs','Setup.cs','app.manifest','InkShelf.exe.config',
+            'InkShelf.cs','KeyWindow.cs','Setup.cs','InstallFiles.cs','Inventory.cs','Uninstall.cs','app.manifest','InkShelf.exe.config',
             'build.py','selfcheck.py','wheels.json','README.md'}
     if path.parts[0] in {'tests','scripts'}:
         return name=='scripts/models.json' or path.suffix in {'.sh','.swift','.py'}
@@ -49,6 +59,11 @@ for item in entries:
         blocked+=1
         continue
     body=git('cat-file','blob',oid)
+    if name in reviewed_images:
+        if sha256(body).hexdigest()!=reviewed_images[name]:
+            print('Image changed. Review privacy before updating the digest:',name)
+            blocked+=1
+        continue
     # Ignore one NumPy matrix product, which resembles an address.
     if name=='src/periodic.py':
         body=body.replace(b'X' + b'@d.ravel()',b'X @ d.ravel()')

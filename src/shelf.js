@@ -1,6 +1,6 @@
 'use strict';
 const $=i=>document.getElementById(i), node=(tag,cls='',text='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n};
-const icons={moon:'M20.7 14A9 9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z',sun:'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',gear:'M9.5 3 10 1.8h4L14.5 4l2 .9 2.1-1.1 2.6 2.8-1.1 2.1.8 1.9 2.1.6v3.3l-2.2.6-.8 1.8 1 2-2.7 2.5-2-1-1.8.7-.6 1.7h-3.8l-.6-2-1.9-.9-2 1-2.6-2.7 1-1.9-.8-2L1 14v-3.5L3.2 10l.8-2-1-2 2.7-2.3 2 1 1.8-.7zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',mail:'M3 5h18v14H3zM3 6l9 7 9-7',check:'M4 12l5 5L20 6',history:'M3 5v5h5M3.3 10a9 9 0 1 1 1.6 7M12 7v5l3.5 2',drive:'M5 4h14l3 11v5H2v-5zM2 15h20M6 17.5h1m3 0h1',shield:'M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6',eyeoff:'M3 3l18 18M4 6Q2 8 1 12q5 10 15 7M8 5q10-3 15 7l-3 4M9 9a4 4 0 005 6',eye:'M1 12Q12-5 23 12 12 29 1 12zM16 12a4 4 0 11-8 0 4 4 0 018 0',plus:'M12 4v16M4 12h16',search:'M18 10a8 8 0 11-16 0 8 8 0 0116 0M16 16l6 6',sort:'M2 6h13M2 12h9M2 18h6M19 4v16m-4-4 4 4 4-4',folder:'M2 6q0-2 2-2h5l3 3h9q1 0 1 2v10H2zM2 10h20',more:'M4 12h.5m7.5 0h.5m7 0h.5'};
+const icons={queue:'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',shelves:'M4 4v16m4-16v16m4-16v16m3-15 5 14',moon:'M20.7 14A9 9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z',sun:'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',gear:'M9.5 3 10 1.8h4L14.5 4l2 .9 2.1-1.1 2.6 2.8-1.1 2.1.8 1.9 2.1.6v3.3l-2.2.6-.8 1.8 1 2-2.7 2.5-2-1-1.8.7-.6 1.7h-3.8l-.6-2-1.9-.9-2 1-2.6-2.7 1-1.9-.8-2L1 14v-3.5L3.2 10l.8-2-1-2 2.7-2.3 2 1 1.8-.7zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',mail:'M3 5h18v14H3zM3 6l9 7 9-7',check:'M4 12l5 5L20 6',history:'M3 5v5h5M3.3 10a9 9 0 1 1 1.6 7M12 7v5l3.5 2',drive:'M5 4h14l3 11v5H2v-5zM2 15h20M6 17.5h1m3 0h1',shield:'M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6',eyeoff:'M3 3l18 18M4 6Q2 8 1 12q5 10 15 7M8 5q10-3 15 7l-3 4M9 9a4 4 0 005 6',eye:'M1 12Q12-5 23 12 12 29 1 12zM16 12a4 4 0 11-8 0 4 4 0 018 0',plus:'M12 4v16M4 12h16',search:'M18 10a8 8 0 11-16 0 8 8 0 0116 0M16 16l6 6',sort:'M2 6h13M2 12h9M2 18h6M19 4v16m-4-4 4 4 4-4',folder:'M2 6q0-2 2-2h5l3 3h9q1 0 1 2v10H2zM2 10h20',more:'M4 12h.5m7.5 0h.5m7 0h.5'};
 function icon(name){const i=node('i');i.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="'+(name==='more'?3.5:1.7)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[name]+'"/></svg>';return i}
 document.querySelectorAll('[data-icon]').forEach(i=>i.replaceWith(icon(i.dataset.icon)));
 let mode='sfw',byName=false,books=[],roots=[],demos=true,editing=null,files=[],chosenPath='',tokens={},rev=0,refreshId=0,timer,uploading=false,detailNonce=0;
@@ -70,17 +70,21 @@ function conceal(){
 }
 function setMode(m){
  if(uploading&&m!=='sfw')return;
+ endImportPicker();clearPickHandlers();
  closeQuick();discardLookups();closeHistory();workList=[];clearCovers();chosenEpisodes.clear();workId=null;$('home').hidden=false;$('workView').hidden=true;$('workArt').replaceChildren();$('episodes').replaceChildren();$('removedList').replaceChildren();rev++;conceal();document.querySelectorAll('dialog[open]').forEach(b=>b.close());
  $('workNames').replaceChildren();renderRemovedWorks([]);
  $('workTitle').textContent=$('author').textContent=$('summary').textContent=$('crumb').textContent='';
- $('grid').replaceChildren();$('toast').hidden=true;books=[];mode=m;$('search').value='';files=[];
- $('sfw').classList.toggle('active',m==='sfw');$('nsfw').classList.toggle('active',m==='nsfw');
- for(let i of ['sfw','nsfw'])$(i).setAttribute('aria-pressed',String(i===m));
- $('title').textContent=m==='sfw'?'我的书架':'秘密书架';$('number').textContent='';$('hint').textContent='';
+ $('grid').replaceChildren();$('toast').hidden=true;books=[];mode=m;clearQueue();updateQueue();$('search').value='';files=[];
+ const toggle=$('privacy');
+ toggle.replaceChildren(icon(m==='sfw'?'shelves':'eyeoff'));
+ toggle.setAttribute('aria-pressed',String(m==='nsfw'));
+ toggle.title=m==='sfw'?'切换书架':'返回普通书架';
+ $('title').textContent='我的书架';$('number').textContent='';$('hint').textContent='';
  $('alert').hidden=true;refresh();
 }
-for(const m of ['sfw','nsfw'])$(m).onclick=()=>setMode(m);
+$('privacy').onclick=()=>setMode(mode==='sfw'?'nsfw':'sfw');
 function hidePrivate(){
+ if(mode==='nsfw'&&$('printBox').open){pauseWorkbench();return}
  if(mode==='nsfw'||($('importBox').open&&$('importMode').value==='nsfw'))setMode('sfw');
 }
 window.hidePrivate=hidePrivate;
@@ -140,7 +144,7 @@ let scans=new Map(),scanReady=false;
 function resetScan(){
  $('skippedPages').textContent='';scans.clear();scanReady=false;$('scanBox').hidden=true;$('scanRows').replaceChildren();$('scanHelp').textContent='';
 }
-$('importBox').addEventListener('close',()=>{if(!$('importBox').open){files=[];$('files').value='';resetScan()}});
+$('importBox').addEventListener('close',()=>{if(!$('importBox').open){endImportPicker();clearPickHandlers();files=[];$('files').value='';resetScan()}});
 function countScans(){
  let count=0,pages=0,error='';
  for(const f of files){
@@ -201,6 +205,7 @@ function showDest(){
 }
 function beginImport(){
  if(uploading)return notify('正在导入，请稍候。');
+ endImportPicker();clearPickHandlers();
  clearCovers();
  $('pdfOptions').hidden=true;$('pdfMode').value='auto';$('pdfVolume').value='';$('importSeries').disabled=false;
  resetScan();files=[];$('files').value='';$('importName').value='';$('importSeries').value=activeWork()?.name||'';$('single').hidden=true;
@@ -333,12 +338,55 @@ async function accept(input){
   $('importScanSummary').textContent=e instanceof DOMException?'读取失败，请检查图片权限和网盘连接。':e.message
  }
 }
-$('pickDirectory').onclick=()=>$('pageDirectory').click();
-$('files').onchange=$('pageDirectory').onchange=e=>{
- const picked=[...e.target.files];e.target.value='';
- if(picked.length)accept(picked)
+// A WebView2 file/folder dialog deactivates the host just like switching apps.
+// Only suspend automatic dismissal for the current native choice. Never suppress
+// explicit hiding (Ctrl+R) or let a late result enter another import session.
+let importPicker=null;
+function clearPickHandlers(){
+ for(const id of ['files','pageDirectory']){
+  const input=$(id);
+  input.onchange=input.oncancel=null;
+  input.value=''
+ }
+}
+function endImportPicker(){
+ importPicker=null;
+ document.documentElement.classList.remove('privatePicker')
+}
+window.inkWindowFocus=active=>{
+ if(active){
+  if(importPicker?.away)endImportPicker();
+  return
+ }
+ if(!importPicker||!$('importBox').open){hidePrivate();return}
+ importPicker.away=true;
+ if(mode==='nsfw'||$('importMode').value==='nsfw'){
+  clearCovers();
+  document.documentElement.classList.add('privatePicker')
+ }
 };
-$('add').onclick=beginImport;$('pick').onclick=()=>$('files').click();
+function pickImport(id){
+ if(uploading||!$('importBox').open)return;
+ clearPickHandlers();
+ const old=$(id),input=old.cloneNode(false);
+ old.replaceWith(input);
+ const choice=importPicker={away:false},generation=rev,previous=files,target=$('importMode').value;
+ function finish(){
+  input.onchange=input.oncancel=null;
+  // Selection and activation can arrive in either order. If the window is
+  // still inactive, keep the private UI covered until the host returns.
+  if(importPicker===choice&&!choice.away)endImportPicker()
+ }
+ input.oncancel=finish;
+ input.onchange=()=>{
+  const selected=[...input.files];input.value='';finish();
+  if(selected.length&&$(id)===input&&generation===rev&&files===previous&&
+     $('importBox').open&&$('importMode').value===target)accept(selected)
+ };
+ try{input.click()}catch(e){clearPickHandlers();endImportPicker();notify('无法打开文件选择器，请重试或拖入文件。')}
+}
+$('pickDirectory').onclick=()=>pickImport('pageDirectory');
+$('add').onclick=beginImport;$('pick').onclick=()=>pickImport('files');
 document.ondragover=e=>{e.preventDefault();if(!document.querySelector('dialog[open]'))document.body.classList.add('drag')};
 document.ondragleave=e=>{if(!e.relatedTarget)document.body.classList.remove('drag')};
 document.ondrop=e=>{e.preventDefault();document.body.classList.remove('drag');if(uploading||document.querySelector('dialog[open]:not(#importBox)'))return;if(!$('importBox').open)beginImport();accept(droppedItems(e.dataTransfer))};

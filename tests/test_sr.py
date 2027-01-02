@@ -68,9 +68,9 @@ with patch.object(t.kindle_mail,'deliver',side_effect=AssertionError('no send'))
  launch(session);assert not wait()['failed']
  with patch.object(v4,'stages',wraps=v4.stages) as compute:
     call('build/'+uri,dict(q,edition='B',previewToken=''))
-    assert '复用超分 3 页' in build_wait()['progress']
+    assert '复用超分 2 页' in build_wait()['progress']
     assert compute.call_count==1,compute.call_count
- print('Partly cached spread: exactly one uncached page computed in single file production')
+ print('Unrelated fast-model cache ignored, only matching Anime4K pages reused')
  job=launch(dict(session,first=1,last=4,method='balanced'))
  call('sr-clear',{},409);call('sr-stop',dict(job=job['job']));assert wait()['stopped']
  call('lock',{i:k});call('leaf/'+code+'/3?stored=1',expected=403);call('sr-plan',session,403)
